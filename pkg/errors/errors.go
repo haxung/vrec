@@ -12,38 +12,18 @@ const (
 	ErrCodeInternalError ErrorCode = 1001
 
 	// 参数错误 (1xxx)
-	ErrCodeInvalidParams   ErrorCode = 1002
-	ErrCodeAudioTooLarge   ErrorCode = 1003
-	ErrCodeAudioTooLong    ErrorCode = 1004
-	ErrCodeRateLimit       ErrorCode = 1006
-
-	// 认证错误 (2xxx)
-	ErrCodeAuthMissingHeader ErrorCode = 2001
-	ErrCodeAuthInvalidToken  ErrorCode = 2002
-	ErrCodeAuthTokenExpired  ErrorCode = 2003
-	ErrCodeAuthInvalidUser   ErrorCode = 2004
-
-	// 用户错误 (3xxx)
-	ErrCodeUserNotFound      ErrorCode = 3001
-	ErrCodeUserAlreadyExists ErrorCode = 3002
-	ErrCodeInvalidPassword   ErrorCode = 3003
-
-	// 余额错误 (4xxx)
-	ErrCodeInsufficientBalance ErrorCode = 4001
+	ErrCodeInvalidParams ErrorCode = 1002
+	ErrCodeAudioTooLarge ErrorCode = 1003
+	ErrCodeAudioTooLong  ErrorCode = 1004
+	ErrCodeRateLimit     ErrorCode = 1006
 
 	// 订单/业务错误 (5xxx)
 	ErrCodeOrderNotFound       ErrorCode = 5001
 	ErrCodeOrderStatusInvalid  ErrorCode = 5002
-	ErrCodeResultNotFound     ErrorCode = 5003
-	ErrCodeSubtitleNotFound   ErrorCode = 5004
+	ErrCodeResultNotFound      ErrorCode = 5003
+	ErrCodeSubtitleNotFound    ErrorCode = 5004
 	ErrCodeMeetingNoteNotFound ErrorCode = 5005
-	ErrCodeLLMNotEnabled      ErrorCode = 5006
-
-	// 充值错误 (6xxx)
-	ErrCodeRechargeNotFound    ErrorCode = 6001
-	ErrCodeRechargeExpired     ErrorCode = 6002
-	ErrCodeRechargeAlreadyPaid ErrorCode = 6003
-	ErrCodePayChannelInvalid   ErrorCode = 6004
+	ErrCodeLLMNotEnabled       ErrorCode = 5006
 )
 
 func (c ErrorCode) String() string {
@@ -58,22 +38,6 @@ func (c ErrorCode) String() string {
 		return "audio duration exceeds 6 hours limit"
 	case ErrCodeRateLimit:
 		return "rate limit exceeded"
-	case ErrCodeAuthMissingHeader:
-		return "missing authorization header"
-	case ErrCodeAuthInvalidToken:
-		return "invalid token"
-	case ErrCodeAuthTokenExpired:
-		return "token expired"
-	case ErrCodeAuthInvalidUser:
-		return "invalid username or password"
-	case ErrCodeUserNotFound:
-		return "user not found"
-	case ErrCodeUserAlreadyExists:
-		return "user already exists"
-	case ErrCodeInvalidPassword:
-		return "invalid password"
-	case ErrCodeInsufficientBalance:
-		return "insufficient balance"
 	case ErrCodeOrderNotFound:
 		return "order not found"
 	case ErrCodeOrderStatusInvalid:
@@ -86,14 +50,6 @@ func (c ErrorCode) String() string {
 		return "meeting note not found"
 	case ErrCodeLLMNotEnabled:
 		return "llm not enabled"
-	case ErrCodeRechargeNotFound:
-		return "recharge order not found"
-	case ErrCodeRechargeExpired:
-		return "recharge order expired"
-	case ErrCodeRechargeAlreadyPaid:
-		return "recharge already paid"
-	case ErrCodePayChannelInvalid:
-		return "invalid pay channel"
 	default:
 		return fmt.Sprintf("unknown error code: %d", c)
 	}
@@ -119,34 +75,18 @@ func (e *AppError) Unwrap() error {
 
 // 预定义错误实例
 var (
-	ErrInternalError       = &AppError{Code: ErrCodeInternalError, Msg: ErrCodeInternalError.String()}
-	ErrInvalidParams       = &AppError{Code: ErrCodeInvalidParams, Msg: ErrCodeInvalidParams.String()}
-	ErrAudioTooLarge       = &AppError{Code: ErrCodeAudioTooLarge, Msg: ErrCodeAudioTooLarge.String()}
-	ErrAudioTooLong        = &AppError{Code: ErrCodeAudioTooLong, Msg: ErrCodeAudioTooLong.String()}
-	ErrRateLimit           = &AppError{Code: ErrCodeRateLimit, Msg: ErrCodeRateLimit.String()}
-
-	ErrAuthMissingHeader   = &AppError{Code: ErrCodeAuthMissingHeader, Msg: ErrCodeAuthMissingHeader.String()}
-	ErrAuthInvalidToken    = &AppError{Code: ErrCodeAuthInvalidToken, Msg: ErrCodeAuthInvalidToken.String()}
-	ErrAuthTokenExpired    = &AppError{Code: ErrCodeAuthTokenExpired, Msg: ErrCodeAuthTokenExpired.String()}
-	ErrAuthInvalidUser     = &AppError{Code: ErrCodeAuthInvalidUser, Msg: ErrCodeAuthInvalidUser.String()}
-
-	ErrUserNotFound        = &AppError{Code: ErrCodeUserNotFound, Msg: ErrCodeUserNotFound.String()}
-	ErrUserAlreadyExists    = &AppError{Code: ErrCodeUserAlreadyExists, Msg: ErrCodeUserAlreadyExists.String()}
-	ErrInvalidPassword     = &AppError{Code: ErrCodeInvalidPassword, Msg: ErrCodeInvalidPassword.String()}
-
-	ErrInsufficientBalance = &AppError{Code: ErrCodeInsufficientBalance, Msg: ErrCodeInsufficientBalance.String()}
+	ErrInternalError = &AppError{Code: ErrCodeInternalError, Msg: ErrCodeInternalError.String()}
+	ErrInvalidParams = &AppError{Code: ErrCodeInvalidParams, Msg: ErrCodeInvalidParams.String()}
+	ErrAudioTooLarge = &AppError{Code: ErrCodeAudioTooLarge, Msg: ErrCodeAudioTooLarge.String()}
+	ErrAudioTooLong  = &AppError{Code: ErrCodeAudioTooLong, Msg: ErrCodeAudioTooLong.String()}
+	ErrRateLimit     = &AppError{Code: ErrCodeRateLimit, Msg: ErrCodeRateLimit.String()}
 
 	ErrOrderNotFound       = &AppError{Code: ErrCodeOrderNotFound, Msg: ErrCodeOrderNotFound.String()}
 	ErrOrderStatusInvalid  = &AppError{Code: ErrCodeOrderStatusInvalid, Msg: ErrCodeOrderStatusInvalid.String()}
-	ErrResultNotFound     = &AppError{Code: ErrCodeResultNotFound, Msg: ErrCodeResultNotFound.String()}
+	ErrResultNotFound      = &AppError{Code: ErrCodeResultNotFound, Msg: ErrCodeResultNotFound.String()}
 	ErrSubtitleNotFound    = &AppError{Code: ErrCodeSubtitleNotFound, Msg: ErrCodeSubtitleNotFound.String()}
 	ErrMeetingNoteNotFound = &AppError{Code: ErrCodeMeetingNoteNotFound, Msg: ErrCodeMeetingNoteNotFound.String()}
 	ErrLLMNotEnabled       = &AppError{Code: ErrCodeLLMNotEnabled, Msg: ErrCodeLLMNotEnabled.String()}
-
-	ErrRechargeNotFound    = &AppError{Code: ErrCodeRechargeNotFound, Msg: ErrCodeRechargeNotFound.String()}
-	ErrRechargeExpired     = &AppError{Code: ErrCodeRechargeExpired, Msg: ErrCodeRechargeExpired.String()}
-	ErrRechargeAlreadyPaid = &AppError{Code: ErrCodeRechargeAlreadyPaid, Msg: ErrCodeRechargeAlreadyPaid.String()}
-	ErrPayChannelInvalid   = &AppError{Code: ErrCodePayChannelInvalid, Msg: ErrCodePayChannelInvalid.String()}
 )
 
 // New 创建新错误

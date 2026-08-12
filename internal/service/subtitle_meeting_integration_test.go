@@ -27,11 +27,7 @@ func TestSubtitleGeneration(t *testing.T) {
 	}
 
 	logger, _ := zap.NewDevelopment()
-	cfg := &config.Config{
-		Pricing: config.PricingConfig{
-			SubtitlePerMinute: 0.01,
-		},
-	}
+	cfg := &config.Config{}
 
 	svc := &SubtitleService{cfg: cfg, logger: logger}
 	srtContent, err := svc.generateSRTFromASR(string(asrJSON))
@@ -83,9 +79,6 @@ func TestMeetingNoteGeneration(t *testing.T) {
 
 	logger, _ := zap.NewDevelopment()
 	cfg := &config.Config{
-		Pricing: config.PricingConfig{
-			MeetingNotePerToken: 0.001,
-		},
 		LLM: config.LLMConfig{
 			Enabled: true,
 			APIURL:  *llmAPIURL,

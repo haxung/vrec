@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/shopspring/decimal"
 	"go.uber.org/zap"
 	"vrec/internal/config"
 	"vrec/internal/model"
@@ -123,16 +122,11 @@ func (s *MeetingNoteService) GenerateMeetingNote(ctx context.Context, req *Gener
 		summaryS3Key = ""
 	}
 
-	// 计算会议纪要费用：按 token 数计费
-	tokenCount := float64(len(summaryText)) / 2
-	cost := decimal.NewFromFloat(tokenCount / 1000 * s.cfg.Pricing.MeetingNotePerToken)
-
 	// 保存会议纪要
 	summary := &model.MeetingSummary{
 		OrderNo:      req.OrderNo,
 		SummaryS3Key: summaryS3Key,
 		SummaryText:  summaryText,
-		Cost:         cost,
 	}
 
 	if err := s.summaryRepo.Create(ctx, summary); err != nil {
@@ -141,7 +135,6 @@ func (s *MeetingNoteService) GenerateMeetingNote(ctx context.Context, req *Gener
 
 	s.logger.Info("meeting note generated",
 		zap.String("order_no", req.OrderNo.String()),
-		zap.String("cost", summary.Cost.String()),
 	)
 
 	return summary, nil

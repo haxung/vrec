@@ -7,15 +7,13 @@ import (
 )
 
 type Config struct {
-	Server  ServerConfig  `toml:"server"`
-	DB      DBConfig      `toml:"database"`
-	S3      S3Config      `toml:"s3"`
-	ASR     ASRConfig     `toml:"asr"`
-	LLM     LLMConfig     `toml:"llm"`
-	Pricing PricingConfig `toml:"pricing"`
-	Logger  LoggerConfig  `toml:"logger"`
-	Auth    AuthConfig    `toml:"auth"`
-	Input   InputConfig   `toml:"input"`
+	Server ServerConfig `toml:"server"`
+	DB     DBConfig     `toml:"database"`
+	S3     S3Config     `toml:"s3"`
+	ASR    ASRConfig    `toml:"asr"`
+	LLM    LLMConfig    `toml:"llm"`
+	Logger LoggerConfig `toml:"logger"`
+	Input  InputConfig  `toml:"input"`
 }
 
 type InputConfig struct {
@@ -59,16 +57,6 @@ type LLMConfig struct {
 	Temperature          float64 `toml:"temperature"`           // 生成温度，0-2 之间，越高越随机
 }
 
-type PricingConfig struct {
-	StoragePerGBDay       float64 `toml:"storage_per_gb_day"`      // S3 存储价格（元/GB/天）
-	ASRPerMinute          float64 `toml:"asr_per_minute"`          // ASR 转写价格（元/分钟）
-	SubtitlePerMinute     float64 `toml:"subtitle_per_minute"`     // 字幕按分钟计费（元/分钟）
-	MeetingNotePerToken   float64 `toml:"meeting_note_per_token"`  // 会议纪要按 token 计费（元/千token）
-	LowBalanceThreshold   float64 `toml:"low_balance_threshold"`   // 低余额阈值（低于此值 QPS 降至 low_balance_qps，0 表示不启用）
-	LowBalanceQPS         int     `toml:"low_balance_qps"`         // 低余额时的 QPS 限制
-	LocalStorageThreshold int64   `toml:"local_storage_threshold"` // 本地存储阈值（字节），S3 上传失败且内容小于此值时存储在数据库（默认 1MB）
-}
-
 type LoggerConfig struct {
 	Level      string `toml:"level"`       // 日志级别：debug/info/warn/error
 	Format     string `toml:"format"`      // 日志格式：json/console
@@ -77,13 +65,6 @@ type LoggerConfig struct {
 	MaxBackups int    `toml:"max_backups"` // 保留的旧日志文件数量，默认 30
 	MaxAge     int    `toml:"max_age"`     // 旧日志文件保留天数，默认 7
 	Compress   bool   `toml:"compress"`    // 是否压缩旧日志文件，默认 true
-}
-
-type AuthConfig struct {
-	TokenExpireDays int    `toml:"token_expire_days"` // Token 有效期（天），默认 7 天
-	JWTEnabled      bool   `toml:"jwt_enabled"`       // 是否启用 JWT 模式（默认 false）
-	JWTSecret       string `toml:"jwt_secret"`        // JWT 签名密钥
-	SidSecret       string `toml:"sid_secret"`        // SID 生成密钥
 }
 
 func Load(path string) (*Config, error) {
@@ -123,12 +104,6 @@ func setDefaults(cfg *Config) {
 	if cfg.S3.URLExpireDays == 0 {
 		cfg.S3.URLExpireDays = 3
 	}
-	if cfg.Pricing.StoragePerGBDay == 0 {
-		cfg.Pricing.StoragePerGBDay = 0.01
-	}
-	if cfg.Pricing.ASRPerMinute == 0 {
-		cfg.Pricing.ASRPerMinute = 0.1
-	}
 	if cfg.Logger.Level == "" {
 		cfg.Logger.Level = "info"
 	}
@@ -143,24 +118,6 @@ func setDefaults(cfg *Config) {
 	}
 	if cfg.Logger.MaxAge == 0 {
 		cfg.Logger.MaxAge = 7
-	}
-	if cfg.Auth.TokenExpireDays == 0 {
-		cfg.Auth.TokenExpireDays = 7
-	}
-	if cfg.Auth.SidSecret == "" {
-		cfg.Auth.SidSecret = ""
-	}
-	if cfg.Pricing.SubtitlePerMinute == 0 {
-		cfg.Pricing.SubtitlePerMinute = 0.01 // 默认 0.01 元/分钟
-	}
-	if cfg.Pricing.MeetingNotePerToken == 0 {
-		cfg.Pricing.MeetingNotePerToken = 0.001 // 默认 0.001 元/千token
-	}
-	if cfg.Pricing.LowBalanceQPS == 0 {
-		cfg.Pricing.LowBalanceQPS = 3 // 默认低余额 QPS 为 3
-	}
-	if cfg.Pricing.LocalStorageThreshold == 0 {
-		cfg.Pricing.LocalStorageThreshold = 1048576 // 默认 1MB
 	}
 	if cfg.ASR.Model == "" {
 		cfg.ASR.Model = "fun-asr" // 默认模型

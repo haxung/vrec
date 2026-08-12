@@ -4,13 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/shopspring/decimal"
 	"go.uber.org/zap"
 	"vrec/internal/config"
 	"vrec/internal/model"
@@ -96,27 +94,6 @@ func (w *ASRWorker) poll() {
 }
 
 func (w *ASRWorker) handleSuccess(ctx context.Context, order *model.Order, resultURL string) {
-	// 0. 检查用户余额是否充足
-	balance, err := w.orderService.CheckUserBalance(ctx, order.UserID)
-	if err != nil || balance.LessThanOrEqual(decimal.Zero) {
-		// 余额不足，标记为 insufficient 状态
-		w.logger.Warn("insufficient balance, marking order as insufficient",
-			zap.String("order_no", order.OrderNo.String()),
-			zap.String("user_id", fmt.Sprintf("%d", order.UserID)),
-		)
-		if err := w.orderService.UpdateStatus(ctx, order.OrderNo, model.OrderStatusInsufficient); err != nil {
-			w.logger.Error("failed to update order status to insufficient",
-				zap.String("order_no", order.OrderNo.String()),
-				zap.Error(err),
-			)
-		}
-		// 取消 ASR 任务
-		if order.TaskID != "" {
-			w.asrService.CancelTask(ctx, order.TaskID)
-		}
-		return
-	}
-
 	// 1. 下载转写结果内容
 	resultText, err := w.downloadTranscription(ctx, resultURL)
 	if err != nil {
@@ -124,7 +101,6 @@ func (w *ASRWorker) handleSuccess(ctx context.Context, order *model.Order, resul
 			zap.String("order_no", order.OrderNo.String()),
 			zap.Error(err),
 		)
-		// 下载失败时仍保存 ASR 返回的 URL
 		resultText = ""
 	}
 
@@ -139,14 +115,12 @@ func (w *ASRWorker) handleSuccess(ctx context.Context, order *model.Order, resul
 				zap.Error(err),
 			)
 			// S3 上传失败时检查阈值
-			if int64(len(resultText)) < w.cfg.Pricing.LocalStorageThreshold {
+			if int64(len(resultText)) < 1048576 { // 1MB default threshold
 				s3Key = "" // 内容小于阈值，存储在数据库
 			} else {
-				// 内容大于阈值，上传失败，返回错误
 				w.logger.Error("transcription too large to store locally",
 					zap.String("order_no", order.OrderNo.String()),
 					zap.Int64("size", int64(len(resultText))),
-					zap.Int64("threshold", w.cfg.Pricing.LocalStorageThreshold),
 				)
 				return
 			}
@@ -219,11 +193,10 @@ func (w *ASRWorker) deliverCallback(ctx context.Context, order *model.Order, s3K
 	// 解析 ASR 原始结果，返回结构化数据
 	var asrResult model.TranscriptionResponse
 	if err := json.Unmarshal([]byte(content), &asrResult); err != nil {
-		// 解析失败时返回原始文本
 		callbackPayload := map[string]interface{}{
-			"order_no":    order.OrderNo.String(),
-			"status":      "success",
-			"result_text": content,
+			"order_no":         order.OrderNo.String(),
+			"status":           "success",
+			"result_text":      content,
 			"need_subtitle":    order.NeedSubtitle,
 			"need_meeting_note": order.NeedMeetingNote,
 		}
@@ -232,13 +205,12 @@ func (w *ASRWorker) deliverCallback(ctx context.Context, order *model.Order, s3K
 		return
 	}
 
-	// 返回与 ASR 格式一致的结构化结果
 	callbackPayload := map[string]interface{}{
-		"order_no":    order.OrderNo.String(),
-		"status":      "success",
-		"file_url":    asrResult.FileURL,
-		"properties":  asrResult.Properties,
-		"transcripts": asrResult.Transcripts,
+		"order_no":         order.OrderNo.String(),
+		"status":           "success",
+		"file_url":         asrResult.FileURL,
+		"properties":       asrResult.Properties,
+		"transcripts":      asrResult.Transcripts,
 		"need_subtitle":    order.NeedSubtitle,
 		"need_meeting_note": order.NeedMeetingNote,
 	}

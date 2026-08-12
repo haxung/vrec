@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"os"
 	"testing"
 	"time"
 
@@ -15,17 +16,28 @@ import (
 	"go.uber.org/zap"
 )
 
+func envOrDefault(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func testS3Config() config.S3Config {
+	return config.S3Config{
+		Endpoint:      envOrDefault("S3_ENDPOINT", "http://127.0.0.1:9000"),
+		AccessKey:     envOrDefault("S3_ACCESS_KEY", "admin"),
+		SecretKey:     envOrDefault("S3_SECRET_KEY", "admin"),
+		Bucket:        envOrDefault("S3_BUCKET", "vrec"),
+		Region:        envOrDefault("S3_REGION", "auto"),
+		URLExpireDays: 3,
+	}
+}
+
 func TestS3Service_Upload(t *testing.T) {
 	logger, _ := zap.NewDevelopment()
 	svc := NewS3Service(&config.Config{
-		S3: config.S3Config{
-			Endpoint:      "http://127.0.0.1:9000",
-			AccessKey:     "admin",
-			SecretKey:     "admin",
-			Bucket:        "vrec",
-			Region:        "auto",
-			URLExpireDays: 3,
-		},
+		S3: testS3Config(),
 	}, logger)
 
 	ctx := context.Background()
@@ -46,14 +58,7 @@ func TestS3Service_Upload(t *testing.T) {
 func TestS3Service_GeneratePresignedURL_15Seconds(t *testing.T) {
 	logger, _ := zap.NewDevelopment()
 	svc := NewS3Service(&config.Config{
-		S3: config.S3Config{
-			Endpoint:      "http://127.0.0.1:9000",
-			AccessKey:     "admin",
-			SecretKey:     "admin",
-			Bucket:        "vrec",
-			Region:        "auto",
-			URLExpireDays: 3,
-		},
+		S3: testS3Config(),
 	}, logger)
 
 	ctx := context.Background()
@@ -82,14 +87,7 @@ func TestS3Service_GeneratePresignedURL_15Seconds(t *testing.T) {
 func TestS3Service_Download_WithExpiry(t *testing.T) {
 	logger, _ := zap.NewDevelopment()
 	svc := NewS3Service(&config.Config{
-		S3: config.S3Config{
-			Endpoint:      "http://127.0.0.1:9000",
-			AccessKey:     "admin",
-			SecretKey:     "admin",
-			Bucket:        "vrec",
-			Region:        "auto",
-			URLExpireDays: 3,
-		},
+		S3: testS3Config(),
 	}, logger)
 
 	ctx := context.Background()
@@ -148,14 +146,7 @@ func TestS3Service_Download_WithExpiry(t *testing.T) {
 func TestS3Service_Download_UploadDownload(t *testing.T) {
 	logger, _ := zap.NewDevelopment()
 	svc := NewS3Service(&config.Config{
-		S3: config.S3Config{
-			Endpoint:      "http://127.0.0.1:9000",
-			AccessKey:     "admin",
-			SecretKey:     "admin",
-			Bucket:        "vrec",
-			Region:        "auto",
-			URLExpireDays: 3,
-		},
+		S3: testS3Config(),
 	}, logger)
 
 	ctx := context.Background()
@@ -184,14 +175,7 @@ func TestS3Service_Download_UploadDownload(t *testing.T) {
 func TestS3Service_Download_NotFound(t *testing.T) {
 	logger, _ := zap.NewDevelopment()
 	svc := NewS3Service(&config.Config{
-		S3: config.S3Config{
-			Endpoint:      "http://127.0.0.1:9000",
-			AccessKey:     "admin",
-			SecretKey:     "admin",
-			Bucket:        "vrec",
-			Region:        "auto",
-			URLExpireDays: 3,
-		},
+		S3: testS3Config(),
 	}, logger)
 
 	ctx := context.Background()

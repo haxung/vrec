@@ -102,10 +102,6 @@ func (s *SubtitleService) GetSubtitleContent(ctx context.Context, orderNo uuid.U
 	return s.generateSRTFromASR(result.ResultText)
 }
 
-func (s *SubtitleService) GetSubtitleCost(durationMinutes float64) float64 {
-	return durationMinutes * s.cfg.Pricing.SubtitlePerMinute
-}
-
 func formatSRTTime(d time.Duration) string {
 	hours := int(d.Hours())
 	minutes := int(d.Minutes()) % 60

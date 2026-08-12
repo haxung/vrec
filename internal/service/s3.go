@@ -49,7 +49,7 @@ func NewS3Service(cfg *config.Config, logger *zap.Logger) *S3Service {
 
 	// 确保 bucket 存在，不存在则创建
 	if err := svc.EnsureBucketExists(context.Background()); err != nil {
-		panic("failed to ensure bucket exists: " + err.Error())
+		logger.Warn("failed to ensure bucket exists, S3 operations may fail", zap.Error(err))
 	}
 
 	return svc
