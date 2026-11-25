@@ -2,6 +2,7 @@ CREATE TABLE IF NOT EXISTS orders (
     id              INTEGER PRIMARY KEY,
     order_no        TEXT NOT NULL UNIQUE,
     status          TEXT DEFAULT 'pending',
+    deleted_at      TIMESTAMP,
     task_id         TEXT,
     callback_url    TEXT,
 
@@ -32,6 +33,7 @@ CREATE TABLE IF NOT EXISTS transcription_results (
     result_s3_key   TEXT,
     result_text     TEXT,
     subtitle_s3_key TEXT,
+    subtitle_text   TEXT,
     created_at      TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
     updated_at      TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
 );
@@ -83,5 +85,26 @@ CREATE TABLE IF NOT EXISTS account_sessions (
     expires_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS direct_uploads (
+    id         TEXT PRIMARY KEY,
+    owner_id   INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    filename   TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    expires_at TIMESTAMP NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_direct_uploads_expiry ON direct_uploads(expires_at);
+
 CREATE INDEX IF NOT EXISTS idx_sessions_account ON account_sessions(account_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON account_sessions(expires_at);
+
+CREATE TABLE IF NOT EXISTS artifact_jobs (
+    order_no    TEXT NOT NULL REFERENCES orders(order_no),
+    kind        TEXT NOT NULL CHECK (kind IN ('subtitles', 'meeting_notes')),
+    status      TEXT NOT NULL CHECK (status IN ('queued', 'processing', 'success', 'failed')),
+    queued_at   INTEGER NOT NULL,
+    lease_until INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (order_no, kind)
+);
+
+CREATE INDEX IF NOT EXISTS idx_artifact_jobs_queue ON artifact_jobs(kind, status, queued_at);

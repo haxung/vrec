@@ -75,13 +75,15 @@ func (w *ASRWorker) process(ctx context.Context, order *model.Order) {
 
 	status, resultURL, err := w.asrService.GetStatus(ctx, order.TaskID)
 	if err != nil {
-		w.logger.Warn("failed to query ASR task", zap.String("order_no", order.OrderNo.String()), zap.Error(err))
+		w.logger.Warn("failed to query ASR task", zap.String("order_no", order.OrderNo.String()), zap.String("task_id", order.TaskID), zap.Error(err))
 		return
 	}
 	switch status {
 	case TaskStatusSUCCEEDED:
 		w.handleSuccess(ctx, order, resultURL)
 	case TaskStatusFAILED, TaskStatusCANCELED:
+		w.logger.Warn("ASR task ended without transcription",
+			zap.String("order_no", order.OrderNo.String()), zap.String("task_id", order.TaskID), zap.String("task_status", status))
 		w.handleFailed(ctx, order.OrderNo)
 	}
 }

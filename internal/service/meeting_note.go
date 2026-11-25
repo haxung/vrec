@@ -4,14 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"strings"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 	"vrec/internal/model"
 	"vrec/internal/repository"
+	"vrec/pkg/errors"
 )
 
 type MeetingNoteService struct {
@@ -75,6 +74,11 @@ func (s *MeetingNoteService) GenerateMeetingNote(ctx context.Context, orderNo uu
 		return nil, fmt.Errorf("llm is not enabled, please enable it in config")
 	}
 
+	existing, err := s.summaryRepo.GetByOrderNo(ctx, orderNo)
+	if err != nil || existing != nil {
+		return existing, err
+	}
+
 	result, err := s.resultRepo.GetByOrderNo(ctx, orderNo)
 	if err != nil {
 		return nil, fmt.Errorf("get transcription result failed: %w", err)
@@ -83,12 +87,20 @@ func (s *MeetingNoteService) GenerateMeetingNote(ctx context.Context, orderNo uu
 		return nil, fmt.Errorf("transcription result not found")
 	}
 
-	dialogueText, err := FormatTranscriptionDialogue(result.ResultText)
+	transcript := result.ResultText
+	if transcript == "" && result.ResultS3Key != "" {
+		data, err := s.s3Service.Download(ctx, result.ResultS3Key)
+		if err != nil {
+			return nil, fmt.Errorf("read transcription: %w", err)
+		}
+		transcript = string(data)
+	}
+	dialogueText, err := FormatTranscriptionDialogue(transcript)
 	if err != nil {
 		s.logger.Warn("failed to parse ASR result as structured format, using raw text",
 			zap.String("order_no", orderNo.String()),
 			zap.Error(err))
-		dialogueText = result.ResultText
+		dialogueText = transcript
 	}
 
 	summaryText, err := s.llmService.GenerateMeetingSummary(ctx, &GenerateSummaryRequest{
@@ -131,7 +143,7 @@ func (s *MeetingNoteService) GetMeetingNoteContent(ctx context.Context, orderNo 
 		return "", err
 	}
 	if summary == nil {
-		return "", fmt.Errorf("meeting summary not found")
+		return "", errors.ErrMeetingNoteNotFound
 	}
 	if summary.SummaryText != "" {
 		return summary.SummaryText, nil
@@ -139,20 +151,8 @@ func (s *MeetingNoteService) GetMeetingNoteContent(ctx context.Context, orderNo 
 	if summary.SummaryS3Key == "" {
 		return "", nil
 	}
-	presignedURL, err := s.s3Service.GeneratePresignedURLByS3Key(ctx, summary.SummaryS3Key)
-	if err != nil || presignedURL == "" {
-		return "", err
-	}
-	resp, err := http.Get(presignedURL)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", err
-	}
-	return string(body), nil
+	data, err := s.s3Service.Download(ctx, summary.SummaryS3Key)
+	return string(data), err
 }
 
 func (s *MeetingNoteService) IsLLMEnabled() bool {

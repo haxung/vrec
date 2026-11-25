@@ -60,6 +60,7 @@ type TranscriptionResult struct {
 	ResultS3Key   string    `json:"result_s3_key,omitempty"`
 	ResultText    string    `json:"result_text"`
 	SubtitleS3Key string    `json:"subtitle_s3_key,omitempty"`
+	SubtitleText  *string   `json:"-"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 }

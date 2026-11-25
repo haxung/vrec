@@ -6,6 +6,8 @@ VREC 提供录音转写、字幕和会议纪要。服务使用 Gin、SQLite 和 
 
 将 [配置示例](config.toml.example) 复制为 `config.toml`，填写 S3 地址、凭据和 ASR 密钥。若使用会议纪要，填写 `[llm]` 并启用。
 
+部署前由存储管理员创建 `[s3].bucket`。运行凭据只需在该 bucket 的对象范围内授予 `s3:GetObject` 和 `s3:PutObject`。S3 直传还使用 `s3:DeleteObject` 清理确认失败或并发重试产生的正式音频副本。bucket 的 CORS 和生命周期由存储管理员配置。
+
 ## 运行
 
 构建需要启用 CGO、安装 C 编译器、pkg-config 和 FFmpeg 开发库（FFmpeg 5.1 或更新版本）。以 Debian / Ubuntu 为例：
@@ -28,13 +30,15 @@ HTTP 服务首次启动会创建并初始化 SQLite 数据库，默认路径为�
 go run ./cmd -path config.toml
 ```
 
-本地开发可在仓库根目录运行 `npm start` 或 `./scripts/restart.sh`。脚本编译并重启 Go 服务，Web 前端随 Go 二进制一同启动。默认地址为 `http://127.0.0.1:18081/`，日志见 `bin/vrec-dev.log`。可通过 `VREC_CONFIG`、`VREC_BIND` 和 `VREC_PORT` 覆盖配置文件、监听地址及端口。与 Docker 实例并行运行时，为本地实例指定一个空闲端口，例如 `VREC_PORT=18082 npm start`。
+本地开发可在仓库根目录运行 `npm start` 或 `./scripts/restart.sh`。脚本编译并重启 Go 服务，Web 前端随 Go 二进制一同启动。用户级 systemd 可用时由它托管开发进程。默认地址为 `http://127.0.0.1:18081/`，启动输出见 `bin/vrec-dev.log`，应用日志位置由 `[logger].path` 决定。可通过 `VREC_CONFIG`、`VREC_BIND` 和 `VREC_PORT` 覆盖配置文件、监听地址及端口。与 Docker 实例并行运行时，为本地实例指定一个空闲端口，例如 `VREC_PORT=18082 npm start`。
 
 ASR 端点和模型见配置示例的 `[asr]`，密钥需与端点地域匹配。已有任务应在原端点完成查询后再切换配置。请求格式见 [阿里云 Qwen 转写文档](https://www.alibabacloud.com/help/en/model-studio/qwen-audio-asr-filetrans-http-api)。
 
 ### Web 界面与账号
 
-浏览器打开 `http://localhost:8080/`。登录后可上传录音并取得订单号，查看或取消进行中的任务，以及下载转写、字幕和会议纪要。取消任务前会弹出确认框。登录表单的眼睛图标用于查看当前输入的密码。订单和产物只对提交它们的账号可见；升级前创建的无归属订单仍在数据库中，但不会显示在个人工作台。
+直接运行 Go 服务时，浏览器打开 `http://localhost:8080/`。用 `npm start` 启动时，打开 `http://127.0.0.1:18081/`。
+
+登录后可上传录音，按文件名或订单号搜索，并按页浏览自己的记录。点击订单号可复制。详情支持展开、折叠、复制和下载。工作台会自动刷新进行中的订单。进行中的任务可以取消，终态记录可以软删除。升级前创建的无归属订单不会显示在个人工作台。
 
 账号通过服务器本地工具管理。工具和服务读取同一份配置及 SQLite 数据库。终端交互会隐藏密码，支持从标准输入读取单行密码进行自动化。
 
@@ -43,7 +47,7 @@ go run ./cmd/accounts -config config.toml create alice
 go run ./cmd/accounts -config config.toml reset-password alice
 ```
 
-用户名区分大小写，密码需要 12–72 字节。重置密码会注销该账号的所有会话，重新登录后仍可访问原有订单。网页没有注册或重置入口，业务 API 也需要登录会话。通过 HTTPS 反向代理访问时，将 `[server].secure_cookie` 设为 `true`。
+用户名区分大小写，密码需要 12–72 字节。重置密码会注销该账号的所有会话。网页检测到会话失效后会清理旧 Cookie，并提示重新登录。重新登录后仍可访问原有订单。通过 HTTPS 反向代理访问时，将 `[server].secure_cookie` 设为 `true`。
 
 ### Docker Compose（Debian 13）
 
@@ -61,13 +65,38 @@ docker compose exec vrec vrec-accounts -config /config/config.toml create alice
 docker compose exec vrec vrec-accounts -config /config/config.toml reset-password alice
 ```
 
+### S3 直传
+
+在生产配置的 `[s3]` 中设置 `upload_endpoint`，使用浏览器可直连的 S3 API HTTPS 端点，并指向与 `endpoint` 相同的 bucket。端点需支持路径风格请求（`/{bucket}/{key}`）。Cloudflare R2 可使用控制台提供的 `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`。留空时网页通过 `/orders/stream` 上传。
+
+在 bucket 的现有 CORS 配置中合并以下规则，将站点域名换成实际部署的 HTTPS 源。
+
+```json
+[
+  {
+    "AllowedOrigins": ["https://recordings.example.com"],
+    "AllowedMethods": ["PUT"],
+    "AllowedHeaders": ["Content-Type"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+可为 `direct-uploads/` 配置两天后过期的生命周期规则来清理临时和未提交的文件。浏览器的单次 PUT 签名有效期为一小时。上传成功后，服务端会读取正式对象并使用临时磁盘运行音频校验，单次确认的处理超时为 90 秒。
+
 ### 日志
 
-服务、批处理和账号工具使用 Zap。通过 `[logger].level` 设置级别，`format` 可选 `json` 或 `console`。日志输出到 stderr。设置 `path` 后，Lumberjack 同时写入并轮转文件，由 `max_size`（MB）、`max_backups`、`max_age`（天）和 `compress` 控制保留策略。并行运行的进程各用自己的日志文件路径。
+服务、批处理和账号工具使用 Zap。通过 `[logger].level` 设置级别，`format` 可选 `json` 或 `console`。设置 `path` 后，Lumberjack 按配置级别写入并轮转文件，stderr 只输出 `warn` 及以上日志，也遵守配置级别。留空 `path` 时，日志按配置级别输出到 stderr。文件轮转由 `max_size`（MB）、`max_backups`、`max_age`（天）和 `compress` 控制保留策略。并行运行的进程各用自己的日志文件路径。
 
 ## API 接口
 
 `POST /auth/login` 接收包含 `username`、`password` 的 JSON，成功时设置会话 Cookie 并返回 204。`GET /auth/session` 返回当前用户，`POST /auth/logout` 注销会话。以下业务接口需要该 Cookie，`GET /health` 可直接访问。
+
+### S3 直传接口
+
+1. `POST /uploads` 接收 `{"filename":"recording.m4a","size":209715200}`，其中 `size` 是字节数。启用时返回 `enabled`、`upload_id`、`url` 和 `headers`。未启用时 `enabled` 为 `false`。
+2. 对 `url` 发起 `PUT`，按 `headers` 设置请求头并发送文件原始字节。
+3. `POST /uploads/{upload_id}/complete` 校验对象并返回与 `POST /orders/stream` 一样的建单响应。确认需在申请后 24 小时内由同一账号发起。订单仍可见时，重复确认返回同一订单。
 
 ### POST /orders - 远程 URL 创建订单
 
@@ -87,7 +116,7 @@ docker compose exec vrec vrec-accounts -config /config/config.toml reset-passwor
   "code": 0,
   "msg": "success",
   "data": {
-    "order_no": "550e8400-e29b-41d4-a716-446655440000",
+    "order_no": "019ab93b-7f4e-7382-aa31-9dcfc2802d11",
     "status": "pending",
     "audio_duration": 120
   }
@@ -111,11 +140,19 @@ callback_url: ""
 **查询参数**
 | 参数           | 类型   | 说明                    |
 | -------------- | ------ | ----------------------- |
-| limit          | string | 1-100，默认20           |
+| limit          | int    | 1–100，默认 20          |
+| page           | int    | 从 1 开始的页码          |
+| q              | string | 按录音文件名或订单号搜索   |
 | after_order_no | string | 分页游标                |
 | after_time     | string | RFC3339 格式，分页游标  |
 
+传入 `page` 或非空搜索词时返回 `orders`、`page`、`total_pages` 和 `total`，并使用页码分页。游标模式只返回 `orders`。新订单号使用 UUIDv7。
+
 ### DELETE /orders/:order_no - 取消订单
+
+### DELETE /orders/:order_no/record - 删除转写记录
+
+订单所有者可以删除已完成、失败、已取消或已过期的记录。成功返回 204。删除写入 `deleted_at`，从用户列表、搜索和详情中隐藏该订单。数据库保留订单、关联结果和对象键，S3 文件可独立清理。
 
 ### GET /results/:order_no - 转写结果
 
@@ -123,15 +160,19 @@ callback_url: ""
 
 ### POST /subtitles/:order_no - 生成字幕
 
-订单状态为成功后可调用。
+订单状态为成功后可调用。生成请求返回 HTTP 202 和任务状态。同一订单的同类任务只会排队一次，失败后可再次提交。
 
 ### GET /subtitles/:order_no - 获取字幕
 
+返回 `status`，可能为 `idle`、`queued`、`processing`、`success` 或 `failed`。成功时包含 `subtitle_content`。
+
 ### POST /meeting_notes/:order_no - 生成会议纪要
 
-订单状态为成功后可调用，需要启用 LLM。
+订单状态为成功后可调用，需要启用 LLM。提交和重试行为与字幕接口一致。
 
 ### GET /meeting_notes/:order_no - 获取会议纪要
+
+返回与字幕接口相同的任务状态，成功时包含 `summary_text`。字幕和会议纪要的任务状态保存在 SQLite，网页关闭后继续处理。服务异常退出时，未完成的工作可在租约过期后重新执行。
 
 ### GET /health - 健康检查
 

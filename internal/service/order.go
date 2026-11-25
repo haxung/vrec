@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -28,9 +29,21 @@ func NewOrderService(orderRepo *repository.OrderRepository, asrService *ASRServi
 }
 
 func (s *OrderService) CreateOrder(ctx context.Context, ownerID int64, originalURL string, source model.OrderSource, audioInfo *AudioInfo, needSubtitle, needMeetingNote bool, callbackURL string, upload *UploadResult) (*model.Order, error) {
-	order := &model.Order{
+	orderNo, err := uuid.NewV7()
+	if err != nil {
+		return nil, fmt.Errorf("generate order UUID: %w", err)
+	}
+	order := newOrder(orderNo, ownerID, originalURL, source, audioInfo, needSubtitle, needMeetingNote, callbackURL, upload)
+	if err := s.orderRepo.Create(ctx, order); err != nil {
+		return nil, err
+	}
+	return order, nil
+}
+
+func newOrder(orderNo uuid.UUID, ownerID int64, originalURL string, source model.OrderSource, audioInfo *AudioInfo, needSubtitle, needMeetingNote bool, callbackURL string, upload *UploadResult) *model.Order {
+	return &model.Order{
 		OwnerID:         &ownerID,
-		OrderNo:         uuid.New(),
+		OrderNo:         orderNo,
 		Status:          model.OrderStatusPending,
 		S3Key:           upload.Key,
 		S3URL:           upload.URL,
@@ -48,11 +61,10 @@ func (s *OrderService) CreateOrder(ctx context.Context, ownerID int64, originalU
 		NeedMeetingNote: needMeetingNote,
 	}
 
-	if err := s.orderRepo.Create(ctx, order); err != nil {
-		return nil, err
-	}
+}
 
-	return order, nil
+func (s *OrderService) DeleteRecord(ctx context.Context, ownerID int64, orderNo uuid.UUID) (bool, error) {
+	return s.orderRepo.DeleteRecord(ctx, ownerID, orderNo)
 }
 
 func (s *OrderService) GetByOrderNo(ctx context.Context, orderNo uuid.UUID) (*model.Order, error) {
@@ -68,6 +80,10 @@ func (s *OrderService) GetByOrderNo(ctx context.Context, orderNo uuid.UUID) (*mo
 
 func (s *OrderService) GetUserOrders(ctx context.Context, ownerID int64, limit int, afterOrderNo string, afterCreatedAt time.Time) ([]*model.Order, error) {
 	return s.orderRepo.GetAll(ctx, &ownerID, limit, afterOrderNo, afterCreatedAt)
+}
+
+func (s *OrderService) GetUserOrderPage(ctx context.Context, ownerID int64, page, limit int, search string) (*repository.OrderPage, error) {
+	return s.orderRepo.GetPage(ctx, ownerID, page, limit, search)
 }
 
 func (s *OrderService) UpdateStatus(ctx context.Context, orderNo uuid.UUID, status model.OrderStatus) error {

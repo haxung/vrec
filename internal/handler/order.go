@@ -2,15 +2,20 @@ package handler
 
 import (
 	"encoding/json"
+	stderrors "errors"
 	"io"
 	"mime"
+	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"vrec/internal/middleware"
 	"vrec/internal/model"
+	"vrec/internal/repository"
 	"vrec/internal/service"
 	"vrec/internal/web"
 	"vrec/pkg/errors"
@@ -51,24 +56,56 @@ type CreateOrderReq struct {
 }
 
 func (h *OrderHandler) CreateOrderStream(c *gin.Context) {
+	const multipartOverhead = 10 << 20
+	ctx := c.Request.Context()
+	uploadLog := h.logger.With(zap.String("request_id", c.Writer.Header().Get(middleware.RequestIDHeader)))
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, service.MaxAudioSizeBytes+multipartOverhead)
+	if err := c.Request.ParseMultipartForm(0); err != nil {
+		uploadLog.Warn("audio upload body could not be read", zap.Error(err))
+		var limit *http.MaxBytesError
+		if stderrors.As(err, &limit) {
+			response.Error(c, errors.ErrAudioTooLarge.Code, errors.ErrAudioTooLarge.Msg)
+		} else {
+			response.Error(c, errors.ErrInvalidParams.Code, "invalid multipart upload")
+		}
+		return
+	}
+	defer c.Request.MultipartForm.RemoveAll()
+
 	file, header, err := c.Request.FormFile("audio")
 	if err != nil {
+		uploadLog.Warn("audio upload file could not be opened", zap.Error(err))
 		response.Error(c, errors.ErrInvalidParams.Code, "missing audio file")
 		return
 	}
 	defer file.Close()
+	uploadLog = uploadLog.With(zap.Int64("audio_bytes", header.Size))
 
-	audioInfo, err := h.audioService.ParseFromReader(c.Request.Context(), file, header.Filename)
+	if header.Size > service.MaxAudioSizeBytes {
+		uploadLog.Warn("audio upload exceeds size limit")
+		response.Error(c, errors.ErrAudioTooLarge.Code, errors.ErrAudioTooLarge.Msg)
+		return
+	}
+	var audioInfo *service.AudioInfo
+	if diskFile, ok := file.(*os.File); ok {
+		audioInfo, err = h.audioService.ProbeFile(ctx, diskFile.Name())
+	} else {
+		// A shared multipart temp file may contain other parts.
+		audioInfo, err = h.audioService.ParseFromReader(ctx, file, header.Filename)
+	}
 	if err != nil {
+		uploadLog.Warn("audio upload probe failed", zap.Error(err))
 		response.Error(c, errors.ErrInvalidParams.Code, "failed to parse audio")
 		return
 	}
 
 	if !h.validateAudio(c, audioInfo) {
+		uploadLog.Warn("audio upload failed validation", zap.Int64("duration_seconds", audioInfo.Duration))
 		return
 	}
 
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		uploadLog.Error("audio upload could not be rewound", zap.Error(err))
 		response.Error(c, errors.ErrInternalError.Code, "failed to rewind audio")
 		return
 	}
@@ -77,6 +114,7 @@ func (h *OrderHandler) CreateOrderStream(c *gin.Context) {
 	contentType := mime.TypeByExtension(filepath.Ext(header.Filename))
 	uploadResult, err := h.s3Service.Upload(c.Request.Context(), s3Key, file, audioInfo.Size, contentType)
 	if err != nil {
+		uploadLog.Error("audio upload to S3 failed", zap.Error(err))
 		response.Error(c, errors.ErrInternalError.Code, "failed to upload to s3")
 		return
 	}
@@ -86,7 +124,7 @@ func (h *OrderHandler) CreateOrderStream(c *gin.Context) {
 	callbackURL := c.Request.FormValue("callback_url")
 	order, err := h.orderService.CreateOrder(c.Request.Context(), web.UserID(c), uploadResult.URL, model.OrderSourceStream, audioInfo, a, b, callbackURL, uploadResult)
 	if err != nil {
-		h.logger.Error("create order failed", zap.Error(err))
+		uploadLog.Error("create order failed", zap.Error(err))
 		response.Error(c, errors.ErrInternalError.Code, errors.ErrInternalError.Msg)
 		return
 	}
@@ -202,6 +240,8 @@ func (h *OrderHandler) GetOrder(c *gin.Context) {
 
 type ListOrdersReq struct {
 	Limit        int    `form:"limit" binding:"omitempty,min=1,max=100"`
+	Page         *int   `form:"page" binding:"omitempty,min=1"`
+	Search       string `form:"q" binding:"max=200"`
 	AfterOrderNo string `form:"after_order_no" binding:"omitempty"`
 	AfterTime    string `form:"after_time" binding:"omitempty"` // RFC3339 format
 }
@@ -216,6 +256,19 @@ func (h *OrderHandler) ListOrders(c *gin.Context) {
 	limit := 20
 	if req.Limit != 0 {
 		limit = req.Limit
+	}
+	if search := strings.TrimSpace(req.Search); req.Page != nil || search != "" {
+		page := 1
+		if req.Page != nil {
+			page = *req.Page
+		}
+		result, err := h.orderService.GetUserOrderPage(c.Request.Context(), web.UserID(c), page, limit, search)
+		if err != nil {
+			response.Error(c, errors.ErrInternalError.Code, errors.ErrInternalError.Msg)
+			return
+		}
+		response.Success(c, result)
+		return
 	}
 	afterOrderNo := req.AfterOrderNo
 	var afterCreatedAt time.Time
@@ -321,159 +374,95 @@ func (h *OrderHandler) CancelOrder(c *gin.Context) {
 	response.Success(c, nil)
 }
 
-type GenerateSubtitleReq struct {
-	OrderNo string `uri:"order_no" binding:"required"`
-}
-
 func (h *OrderHandler) GenerateSubtitle(c *gin.Context) {
-	var req GenerateSubtitleReq
-	if err := c.ShouldBindUri(&req); err != nil {
-		response.Error(c, errors.ErrInvalidParams.Code, "invalid parameters")
-		return
-	}
-
-	orderNo, err := uuid.Parse(req.OrderNo)
-	if err != nil {
-		response.Error(c, errors.ErrInvalidParams.Code, "invalid order_no format")
-		return
-	}
-
-	order, err := h.orderService.GetByOrderNo(c.Request.Context(), orderNo)
-	if err != nil {
-		if errors.Is(err, errors.ErrOrderNotFound) {
-			response.Error(c, errors.ErrOrderNotFound.Code, errors.ErrOrderNotFound.Msg)
-			return
-		}
-		response.Error(c, errors.ErrInternalError.Code, errors.ErrInternalError.Msg)
-		return
-	}
-
-	if order.Status != model.OrderStatusSuccess {
-		response.Error(c, errors.ErrOrderStatusInvalid.Code, "order not succeeded yet")
-		return
-	}
-
-	result, err := h.subtitleService.GenerateSubtitle(c.Request.Context(), orderNo)
-	if err != nil {
-		response.Error(c, errors.ErrInternalError.Code, err.Error())
-		return
-	}
-
-	subtitleContent, _ := h.subtitleService.GetSubtitleContent(c.Request.Context(), orderNo)
-	response.Success(c, gin.H{
-		"order_no":         result.OrderNo.String(),
-		"subtitle_content": subtitleContent,
-	})
-}
-
-type GetSubtitleReq struct {
-	OrderNo string `uri:"order_no" binding:"required"`
-}
-
-func (h *OrderHandler) GetSubtitle(c *gin.Context) {
-	var req GetSubtitleReq
-	if err := c.ShouldBindUri(&req); err != nil {
-		response.Error(c, errors.ErrInvalidParams.Code, "invalid parameters")
-		return
-	}
-
-	orderNo, err := uuid.Parse(req.OrderNo)
-	if err != nil {
-		response.Error(c, errors.ErrInvalidParams.Code, "invalid order_no format")
-		return
-	}
-
-	subtitleContent, err := h.subtitleService.GetSubtitleContent(c.Request.Context(), orderNo)
-	if err != nil {
-		if errors.Is(err, errors.ErrResultNotFound) {
-			response.Error(c, errors.ErrSubtitleNotFound.Code, errors.ErrSubtitleNotFound.Msg)
-			return
-		}
-		response.Error(c, errors.ErrInternalError.Code, errors.ErrInternalError.Msg)
-		return
-	}
-
-	response.Success(c, gin.H{
-		"order_no":         orderNo.String(),
-		"subtitle_content": subtitleContent,
-	})
-}
-
-type GenerateMeetingNoteReq struct {
-	OrderNo string `uri:"order_no" binding:"required"`
+	h.enqueueArtifact(c, repository.ArtifactSubtitles)
 }
 
 func (h *OrderHandler) GenerateMeetingNote(c *gin.Context) {
-	var req GenerateMeetingNoteReq
-	if err := c.ShouldBindUri(&req); err != nil {
-		response.Error(c, errors.ErrInvalidParams.Code, "invalid parameters")
-		return
-	}
+	h.enqueueArtifact(c, repository.ArtifactMeetingNotes)
+}
 
-	orderNo, err := uuid.Parse(req.OrderNo)
+func (h *OrderHandler) enqueueArtifact(c *gin.Context, kind repository.ArtifactKind) {
+	orderNo, err := uuid.Parse(c.Param("order_no"))
 	if err != nil {
 		response.Error(c, errors.ErrInvalidParams.Code, "invalid order_no format")
 		return
 	}
-
-	order, err := h.orderService.GetByOrderNo(c.Request.Context(), orderNo)
+	if kind == repository.ArtifactMeetingNotes && !h.meetingService.IsLLMEnabled() {
+		response.Error(c, errors.ErrLLMNotEnabled.Code, errors.ErrLLMNotEnabled.Msg)
+		return
+	}
+	status, err := h.orderService.EnqueueArtifact(c.Request.Context(), orderNo, kind)
 	if err != nil {
-		if errors.Is(err, errors.ErrOrderNotFound) {
-			response.Error(c, errors.ErrOrderNotFound.Code, errors.ErrOrderNotFound.Msg)
-			return
-		}
 		response.Error(c, errors.ErrInternalError.Code, errors.ErrInternalError.Msg)
 		return
 	}
-
-	if order.Status != model.OrderStatusSuccess {
+	if status == "" {
 		response.Error(c, errors.ErrOrderStatusInvalid.Code, "order not succeeded yet")
 		return
 	}
-
-	summary, err := h.meetingService.GenerateMeetingNote(c.Request.Context(), orderNo)
-	if err != nil {
-		if !h.meetingService.IsLLMEnabled() {
-			response.Error(c, errors.ErrLLMNotEnabled.Code, errors.ErrLLMNotEnabled.Msg)
-			return
-		}
-		response.Error(c, errors.ErrInternalError.Code, err.Error())
+	if status == repository.ArtifactSuccess {
+		h.getArtifact(c, kind)
 		return
 	}
-
-	response.Success(c, gin.H{
-		"order_no":     summary.OrderNo.String(),
-		"summary_text": summary.SummaryText,
-	})
+	c.JSON(http.StatusAccepted, response.Response{Msg: "accepted", Data: artifactState(orderNo, status)})
 }
 
-type GetMeetingNoteReq struct {
-	OrderNo string `uri:"order_no" binding:"required"`
+func (h *OrderHandler) GetSubtitle(c *gin.Context) {
+	h.getArtifact(c, repository.ArtifactSubtitles)
 }
 
 func (h *OrderHandler) GetMeetingNote(c *gin.Context) {
-	var req GetMeetingNoteReq
-	if err := c.ShouldBindUri(&req); err != nil {
-		response.Error(c, errors.ErrInvalidParams.Code, "invalid parameters")
-		return
-	}
+	h.getArtifact(c, repository.ArtifactMeetingNotes)
+}
 
-	orderNo, err := uuid.Parse(req.OrderNo)
+func (h *OrderHandler) getArtifact(c *gin.Context, kind repository.ArtifactKind) {
+	orderNo, err := uuid.Parse(c.Param("order_no"))
 	if err != nil {
 		response.Error(c, errors.ErrInvalidParams.Code, "invalid order_no format")
 		return
 	}
-
-	summaryText, err := h.meetingService.GetMeetingNoteContent(c.Request.Context(), orderNo)
+	ctx := c.Request.Context()
+	status, err := h.orderService.ArtifactStatus(ctx, orderNo, kind)
 	if err != nil {
-		response.Error(c, errors.ErrMeetingNoteNotFound.Code, errors.ErrMeetingNoteNotFound.Msg)
+		response.Error(c, errors.ErrInternalError.Code, errors.ErrInternalError.Msg)
+		return
+	}
+	if status != "" && status != repository.ArtifactSuccess {
+		response.Success(c, artifactState(orderNo, status))
 		return
 	}
 
-	response.Success(c, gin.H{
-		"order_no":     orderNo.String(),
-		"summary_text": summaryText,
-	})
+	data := artifactState(orderNo, repository.ArtifactSuccess)
+	switch kind {
+	case repository.ArtifactSubtitles:
+		content, err := h.subtitleService.GetSubtitleContent(ctx, orderNo)
+		if err != nil {
+			if errors.Is(err, errors.ErrSubtitleNotFound) {
+				response.Success(c, artifactState(orderNo, "idle"))
+			} else {
+				response.Error(c, errors.ErrInternalError.Code, errors.ErrInternalError.Msg)
+			}
+			return
+		}
+		data["subtitle_content"] = content
+	case repository.ArtifactMeetingNotes:
+		content, err := h.meetingService.GetMeetingNoteContent(ctx, orderNo)
+		if err != nil {
+			if errors.Is(err, errors.ErrMeetingNoteNotFound) {
+				response.Success(c, artifactState(orderNo, "idle"))
+			} else {
+				response.Error(c, errors.ErrInternalError.Code, errors.ErrInternalError.Msg)
+			}
+			return
+		}
+		data["summary_text"] = content
+	}
+	response.Success(c, data)
+}
+
+func artifactState(orderNo uuid.UUID, status repository.ArtifactStatus) gin.H {
+	return gin.H{"order_no": orderNo.String(), "status": status}
 }
 
 func extractFilenameFromURL(rawURL string) string {

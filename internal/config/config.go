@@ -1,7 +1,10 @@
 package config
 
 import (
+	"fmt"
+	"net/url"
 	"os"
+	"strings"
 
 	"github.com/pelletier/go-toml/v2"
 )
@@ -31,12 +34,13 @@ type DBConfig struct {
 }
 
 type S3Config struct {
-	Endpoint      string `toml:"endpoint"`
-	AccessKey     string `toml:"access_key"`
-	SecretKey     string `toml:"secret_key"`
-	Bucket        string `toml:"bucket"`
-	Region        string `toml:"region"`
-	URLExpireDays int    `toml:"url_expire_days"` // 预签名 URL 有效期（天）
+	UploadEndpoint string `toml:"upload_endpoint"`
+	Endpoint       string `toml:"endpoint"`
+	AccessKey      string `toml:"access_key"`
+	SecretKey      string `toml:"secret_key"`
+	Bucket         string `toml:"bucket"`
+	Region         string `toml:"region"`
+	URLExpireDays  int    `toml:"url_expire_days"` // 预签名 URL 有效期（天）
 }
 
 type ASRConfig struct {
@@ -74,6 +78,16 @@ func Load(path string) (*Config, error) {
 	var cfg Config
 	if err := toml.Unmarshal(data, &cfg); err != nil {
 		return nil, err
+	}
+	if cfg.S3.UploadEndpoint != "" {
+		endpoint, err := url.Parse(cfg.S3.UploadEndpoint)
+		if err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" ||
+			endpoint.User != nil || endpoint.ForceQuery || endpoint.RawQuery != "" ||
+			endpoint.Fragment != "" || (endpoint.Path != "" && endpoint.Path != "/") ||
+			strings.ContainsAny(endpoint.Host, "*;") {
+			return nil, fmt.Errorf("s3.upload_endpoint must be an HTTPS origin")
+		}
+		cfg.S3.UploadEndpoint = "https://" + endpoint.Host
 	}
 
 	setDefaults(&cfg)

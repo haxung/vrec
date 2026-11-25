@@ -9,6 +9,7 @@ import (
 
 	"vrec/internal/model"
 	"vrec/internal/repository"
+	"vrec/pkg/errors"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -37,7 +38,18 @@ func (s *SubtitleService) GenerateSubtitle(ctx context.Context, orderNo uuid.UUI
 		return nil, fmt.Errorf("transcription result not found")
 	}
 
-	srtContent, err := s.generateSRTFromASR(result.ResultText)
+	if result.SubtitleText != nil || result.SubtitleS3Key != "" {
+		return result, nil
+	}
+	transcript := result.ResultText
+	if transcript == "" && result.ResultS3Key != "" {
+		data, err := s.s3Service.Download(ctx, result.ResultS3Key)
+		if err != nil {
+			return nil, fmt.Errorf("read transcription: %w", err)
+		}
+		transcript = string(data)
+	}
+	srtContent, err := s.generateSRTFromASR(transcript)
 	if err != nil {
 		return nil, err
 	}
@@ -52,12 +64,13 @@ func (s *SubtitleService) GenerateSubtitle(ctx context.Context, orderNo uuid.UUI
 		subtitleS3Key = ""
 	}
 
-	err = s.resultRepo.UpdateSubtitle(ctx, orderNo, subtitleS3Key)
+	err = s.resultRepo.UpdateSubtitle(ctx, orderNo, subtitleS3Key, srtContent)
 	if err != nil {
 		return nil, fmt.Errorf("update subtitle failed: %w", err)
 	}
 
 	result.SubtitleS3Key = subtitleS3Key
+	result.SubtitleText = &srtContent
 
 	s.logger.Info("subtitle generated",
 		zap.String("order_no", orderNo.String()),
@@ -72,19 +85,14 @@ func (s *SubtitleService) GetSubtitleContent(ctx context.Context, orderNo uuid.U
 	if err != nil {
 		return "", err
 	}
-	if result == nil {
-		return "", fmt.Errorf("transcription result not found")
+	if result == nil || (result.SubtitleText == nil && result.SubtitleS3Key == "") {
+		return "", errors.ErrSubtitleNotFound
 	}
-
-	if result.SubtitleS3Key != "" {
-		data, err := s.s3Service.Download(ctx, result.SubtitleS3Key)
-		if err == nil && len(data) > 0 {
-			return string(data), nil
-		}
+	if result.SubtitleText != nil {
+		return *result.SubtitleText, nil
 	}
-
-	// S3 没有或下载失败，直接从 ASR 结果生成
-	return s.generateSRTFromASR(result.ResultText)
+	data, err := s.s3Service.Download(ctx, result.SubtitleS3Key)
+	return string(data), err
 }
 
 func formatSRTTime(d time.Duration) string {

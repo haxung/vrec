@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 
 	"vrec/internal/account"
@@ -71,15 +73,31 @@ func main() {
 	asrWorker := service.NewASRWorker(orderService, asrService, s3Service, zapLog)
 	workerContext, stopWorker := context.WithCancel(context.Background())
 	defer stopWorker()
+	var workers sync.WaitGroup
+	workers.Go(func() { asrWorker.Start(workerContext) })
+	workers.Go(func() {
+		orderService.RunArtifactWorker(workerContext, repository.ArtifactSubtitles, func(ctx context.Context, orderNo uuid.UUID) error {
+			_, err := subtitleService.GenerateSubtitle(ctx, orderNo)
+			return err
+		})
+	})
+	workers.Go(func() {
+		orderService.RunArtifactWorker(workerContext, repository.ArtifactMeetingNotes, func(ctx context.Context, orderNo uuid.UUID) error {
+			_, err := meetingNoteService.GenerateMeetingNote(ctx, orderNo)
+			return err
+		})
+	})
 	workerDone := make(chan struct{})
 	go func() {
-		defer close(workerDone)
-		asrWorker.Start(workerContext)
+		workers.Wait()
+		close(workerDone)
 	}()
 
 	orderHandler := handler.NewOrderHandler(orderService, resultService, audioService, s3Service, subtitleService, meetingNoteService, zapLog)
 
-	router := setupRouter(zapLog, orderHandler, web.New(account.NewStore(db), orderRepo, zapLog, cfg.Server.SecureCookie))
+	webRoutes := web.New(account.NewStore(db), orderRepo, zapLog, cfg.Server.SecureCookie)
+	webRoutes.UploadOrigin = cfg.S3.UploadEndpoint
+	router := setupRouter(zapLog, orderHandler, webRoutes)
 
 	addr := listen
 	if addr == "" {
@@ -122,6 +140,7 @@ func setupRouter(
 ) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
+	router.Use(middleware.LoggerMiddleware(zapLog))
 	router.Use(gin.Recovery())
 	origin := http.NewCrossOriginProtection()
 	router.Use(func(c *gin.Context) {
@@ -131,7 +150,6 @@ func setupRouter(
 		}
 		c.Next()
 	})
-	router.Use(middleware.LoggerMiddleware(zapLog))
 
 	router.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
@@ -142,9 +160,12 @@ func setupRouter(
 	webRoutes.RegisterPrivate(private)
 	private.POST("/orders", orderHandler.CreateOrder)
 	private.POST("/orders/stream", orderHandler.CreateOrderStream)
+	private.POST("/uploads", orderHandler.BeginDirectUpload)
+	private.POST("/uploads/:upload_id/complete", orderHandler.CompleteDirectUpload)
 	private.GET("/orders/:order_no", webRoutes.RequireOrder, orderHandler.GetOrder)
 	private.GET("/orders", orderHandler.ListOrders)
 	private.DELETE("/orders/:order_no", webRoutes.RequireOrder, orderHandler.CancelOrder)
+	private.DELETE("/orders/:order_no/record", webRoutes.RequireOrder, orderHandler.DeleteRecord)
 	private.GET("/results/:order_no", webRoutes.RequireOrder, orderHandler.GetResult)
 	private.POST("/subtitles/:order_no", webRoutes.RequireOrder, orderHandler.GenerateSubtitle)
 	private.GET("/subtitles/:order_no", webRoutes.RequireOrder, orderHandler.GetSubtitle)

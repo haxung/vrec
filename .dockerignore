@@ -12,3 +12,5 @@
 !internal/web/*.html
 !internal/web/*.css
 !internal/web/*.js
+!internal/web/fonts/*.woff2
+!internal/web/fonts/OFL-*.txt

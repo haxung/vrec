@@ -7,12 +7,20 @@ import (
 	"net/url"
 	"path/filepath"
 
-	_ "github.com/mattn/go-sqlite3"
+	"github.com/mattn/go-sqlite3"
 	"vrec/internal/config"
 )
 
 //go:embed schema.sql
 var schema string
+
+const sqliteDriver = "vrec-sqlite3"
+
+func init() {
+	sql.Register(sqliteDriver, &sqlite3.SQLiteDriver{ConnectHook: func(conn *sqlite3.SQLiteConn) error {
+		return conn.RegisterFunc("vrec_order_name", orderName, true)
+	}})
+}
 
 func NewDB(cfg *config.DBConfig) (*sql.DB, error) {
 	path, err := filepath.Abs(cfg.Path)
@@ -20,7 +28,7 @@ func NewDB(cfg *config.DBConfig) (*sql.DB, error) {
 		return nil, fmt.Errorf("resolve SQLite path: %w", err)
 	}
 	dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "_foreign_keys=on&_busy_timeout=5000"}
-	db, err := sql.Open("sqlite3", dsn.String())
+	db, err := sql.Open(sqliteDriver, dsn.String())
 	if err != nil {
 		return nil, fmt.Errorf("open SQLite: %w", err)
 	}
@@ -48,6 +56,24 @@ func initializeSchema(db *sql.DB) error {
 	}
 	if ownerColumn == 0 {
 		if _, err := tx.Exec("ALTER TABLE orders ADD COLUMN owner_id INTEGER REFERENCES accounts(id)"); err != nil {
+			return err
+		}
+	}
+	var deletedColumn int
+	if err := tx.QueryRow("SELECT count(*) FROM pragma_table_info('orders') WHERE name = 'deleted_at'").Scan(&deletedColumn); err != nil {
+		return err
+	}
+	if deletedColumn == 0 {
+		if _, err := tx.Exec("ALTER TABLE orders ADD COLUMN deleted_at TIMESTAMP"); err != nil {
+			return err
+		}
+	}
+	var subtitleColumn int
+	if err := tx.QueryRow("SELECT count(*) FROM pragma_table_info('transcription_results') WHERE name = 'subtitle_text'").Scan(&subtitleColumn); err != nil {
+		return err
+	}
+	if subtitleColumn == 0 {
+		if _, err := tx.Exec("ALTER TABLE transcription_results ADD COLUMN subtitle_text TEXT"); err != nil {
 			return err
 		}
 	}

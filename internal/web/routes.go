@@ -13,7 +13,7 @@ import (
 	"vrec/internal/repository"
 )
 
-//go:embed index.html app.js style.css
+//go:embed index.html app.js style.css fonts/*
 var assets embed.FS
 
 const cookieName = "vrec_session"
@@ -24,6 +24,7 @@ type Routes struct {
 	log          *zap.Logger
 	secureCookie bool
 	loginSlots   chan struct{}
+	UploadOrigin string
 }
 
 func New(accounts *account.Store, orders *repository.OrderRepository, log *zap.Logger, secureCookie bool) *Routes {
@@ -35,6 +36,8 @@ func (r *Routes) Register(router *gin.Engine) {
 		{"/", "index.html", "text/html; charset=utf-8"},
 		{"/app.js", "app.js", "text/javascript; charset=utf-8"},
 		{"/style.css", "style.css", "text/css; charset=utf-8"},
+		{"/fonts/noto-serif-sc-heading.woff2", "fonts/noto-serif-sc-heading.woff2", "font/woff2"},
+		{"/fonts/OFL-NotoSerifSC.txt", "fonts/OFL-NotoSerifSC.txt", "text/plain; charset=utf-8"},
 	} {
 		router.GET(entry.url, func(c *gin.Context) {
 			body, err := assets.ReadFile(entry.file)
@@ -42,7 +45,11 @@ func (r *Routes) Register(router *gin.Engine) {
 				c.Status(http.StatusInternalServerError)
 				return
 			}
-			c.Header("Content-Security-Policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+			policy := "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+			if r.UploadOrigin != "" {
+				policy += "; connect-src 'self' " + r.UploadOrigin
+			}
+			c.Header("Content-Security-Policy", policy)
 			c.Header("X-Content-Type-Options", "nosniff")
 			c.Header("Cache-Control", "no-cache")
 			c.Data(http.StatusOK, entry.contentType, body)
@@ -122,6 +129,9 @@ func (r *Routes) RequireSession(c *gin.Context) {
 	}
 	user, err := r.accounts.Session(c.Request.Context(), token)
 	if errors.Is(err, account.ErrInvalidLogin) {
+		if c.Request.Method == http.MethodGet && c.FullPath() == "/auth/session" {
+			r.setCookie(c, "", -1)
+		}
 		c.AbortWithStatus(http.StatusUnauthorized)
 		return
 	}

@@ -27,19 +27,19 @@ func (r *TranscriptionResultRepository) Create(ctx context.Context, result *mode
 
 func (r *TranscriptionResultRepository) GetByOrderNo(ctx context.Context, orderNo uuid.UUID) (*model.TranscriptionResult, error) {
 	query := `
-		SELECT id, order_no, result_s3_key, result_text, subtitle_s3_key, created_at
+		SELECT id, order_no, result_s3_key, result_text, subtitle_s3_key, subtitle_text, created_at
 		FROM transcription_results WHERE order_no = ?`
 	result := &model.TranscriptionResult{}
 	err := r.db.QueryRowContext(ctx, query, orderNo).
-		Scan(&result.ID, &result.OrderNo, &result.ResultS3Key, &result.ResultText, &result.SubtitleS3Key, &result.CreatedAt)
+		Scan(&result.ID, &result.OrderNo, &result.ResultS3Key, &result.ResultText, &result.SubtitleS3Key, &result.SubtitleText, &result.CreatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	return result, err
 }
 
-func (r *TranscriptionResultRepository) UpdateSubtitle(ctx context.Context, orderNo uuid.UUID, subtitleS3Key string) error {
-	query := `UPDATE transcription_results SET subtitle_s3_key = ? WHERE order_no = ?`
-	_, err := r.db.ExecContext(ctx, query, subtitleS3Key, orderNo)
+func (r *TranscriptionResultRepository) UpdateSubtitle(ctx context.Context, orderNo uuid.UUID, subtitleS3Key, content string) error {
+	query := `UPDATE transcription_results SET subtitle_s3_key = ?, subtitle_text = ? WHERE order_no = ?`
+	_, err := r.db.ExecContext(ctx, query, subtitleS3Key, content, orderNo)
 	return err
 }

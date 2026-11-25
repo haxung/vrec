@@ -35,6 +35,12 @@ log_file="$binary.log"
 exec 9>bin/vrec-restart.lock
 flock -n 9 || { printf 'A VREC restart is already in progress.\n' >&2; exit 1; }
 
+unit=
+if command -v systemd-run >/dev/null && command -v systemd-escape >/dev/null &&
+   systemctl --user show-environment >/dev/null 2>&1; then
+    unit=$(systemd-escape --path --template=vrec-dev@.service "$PWD")
+fi
+
 is_vrec() {
     [[ $1 =~ ^[1-9][0-9]*$ ]] && [[ $(readlink "/proc/$1/exe" 2>/dev/null) == "$binary" ]]
 }
@@ -54,7 +60,9 @@ staged=$(mktemp "$binary.new.XXXXXX")
 trap 'rm -f -- "$staged"' EXIT
 go build -o "$staged" ./cmd
 
-if is_vrec "$old_pid"; then
+if [[ -n $unit ]] && systemctl --user is-active --quiet "$unit"; then
+    systemctl --user stop "$unit"
+elif is_vrec "$old_pid"; then
     kill -TERM "$old_pid"
     for ((attempt=0; attempt<15; attempt++)); do
         if ! is_vrec "$old_pid"; then break; fi
@@ -66,9 +74,25 @@ if is_vrec "$old_pid"; then
     fi
 fi
 
+if (exec 3<>"/dev/tcp/$probe_address/$port") 2>/dev/null; then
+    printf 'Port %s is already in use. Set VREC_PORT to a free port.\n' "$port" >&2
+    exit 1
+fi
+
 mv -- "$staged" "$binary"
-nohup "$binary" -path "$config" -listen "$bind:$port" </dev/null >>"$log_file" 2>&1 9>&- &
-pid=$!
+if [[ -n $unit ]]; then
+    systemd-run --user --collect --quiet --unit="$unit" --working-directory="$PWD" \
+        --property=Type=exec --property="StandardOutput=append:$log_file" --property=StandardError=inherit \
+        "$binary" -path "$config" -listen "$bind:$port" 9>&-
+    pid=$(systemctl --user show --property=MainPID --value "$unit")
+    if ! is_vrec "$pid"; then
+        printf 'VREC exited during startup. Check %s and journalctl --user -u %s.\n' "$log_file" "$unit" >&2
+        exit 1
+    fi
+else
+    nohup "$binary" -path "$config" -listen "$bind:$port" </dev/null >>"$log_file" 2>&1 9>&- &
+    pid=$!
+fi
 printf '%s\n' "$pid" > "$pid_file"
 
 for ((attempt=0; attempt<45; attempt++)); do
@@ -79,13 +103,18 @@ for ((attempt=0; attempt<45; attempt++)); do
     if health=$(curl --noproxy '*' -fsS --max-time 1 "$url/health" 2>/dev/null) &&
        [[ $health == '{"status":"ok"}' ]] &&
        page=$(curl --noproxy '*' -fsS --max-time 1 "$url/" 2>/dev/null) &&
-       [[ $page == *'id="login-form"'* ]]; then
+       [[ $page == *'id="login-form"'* ]] &&
+       curl --noproxy '*' -fsS --max-time 1 -o /dev/null "$url/app.js" 2>/dev/null; then
         printf 'VREC ready at %s/\n' "$url"
         exit 0
     fi
     sleep 1
 done
 
-if is_vrec "$pid"; then kill -TERM "$pid"; fi
+if [[ -n $unit ]]; then
+    systemctl --user stop "$unit"
+elif is_vrec "$pid"; then
+    kill -TERM "$pid"
+fi
 printf 'VREC did not become ready. Check %s.\n' "$log_file" >&2
 exit 1

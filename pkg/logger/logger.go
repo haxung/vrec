@@ -24,7 +24,11 @@ func NewLogger(cfg *config.LoggerConfig) (*zap.Logger, error) {
 		return nil, fmt.Errorf("unsupported logger.format %q", cfg.Format)
 	}
 
-	stderr := zapcore.NewCore(newEncoder(cfg.Format), zapcore.Lock(os.Stderr), level)
+	stderrLevel := level
+	if cfg.Path != "" {
+		stderrLevel = max(level, zapcore.WarnLevel)
+	}
+	stderr := zapcore.NewCore(newEncoder(cfg.Format), zapcore.Lock(os.Stderr), stderrLevel)
 	if cfg.Path == "" {
 		return zap.New(stderr), nil
 	}

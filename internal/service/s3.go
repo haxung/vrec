@@ -19,10 +19,11 @@ import (
 )
 
 type S3Service struct {
-	cfg       *config.S3Config
-	logger    *zap.Logger
-	s3Client  *s3.Client
-	presigner *s3.PresignClient
+	cfg             *config.S3Config
+	logger          *zap.Logger
+	s3Client        *s3.Client
+	presigner       *s3.PresignClient
+	uploadPresigner *s3.PresignClient
 }
 
 func NewS3Service(cfg *config.Config, logger *zap.Logger) *S3Service {
@@ -46,39 +47,14 @@ func NewS3Service(cfg *config.Config, logger *zap.Logger) *S3Service {
 		s3Client:  client,
 		presigner: s3.NewPresignClient(client),
 	}
-
-	if err := svc.EnsureBucketExists(context.Background()); err != nil {
-		logger.Warn("failed to ensure bucket exists, S3 operations may fail", zap.Error(err))
+	if cfg.S3.UploadEndpoint != "" {
+		svc.uploadPresigner = s3.NewPresignClient(s3.NewFromConfig(awsCfg, func(o *s3.Options) {
+			o.BaseEndpoint = aws.String(cfg.S3.UploadEndpoint)
+			o.UsePathStyle = true
+		}))
 	}
 
 	return svc
-}
-
-func (s *S3Service) EnsureBucketExists(ctx context.Context) error {
-	_, err := s.s3Client.HeadBucket(ctx, &s3.HeadBucketInput{
-		Bucket: aws.String(s.cfg.Bucket),
-	})
-	if err == nil {
-		s.logger.Info("bucket exists",
-			zap.String("bucket", s.cfg.Bucket),
-		)
-		return nil
-	}
-
-	s.logger.Info("creating bucket",
-		zap.String("bucket", s.cfg.Bucket),
-	)
-	_, err = s.s3Client.CreateBucket(ctx, &s3.CreateBucketInput{
-		Bucket: aws.String(s.cfg.Bucket),
-	})
-	if err != nil {
-		return fmt.Errorf("create bucket failed: %w", err)
-	}
-
-	s.logger.Info("bucket created",
-		zap.String("bucket", s.cfg.Bucket),
-	)
-	return nil
 }
 
 type UploadResult struct {
