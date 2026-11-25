@@ -26,17 +26,16 @@ const (
 )
 
 type Order struct {
-	ID            int64       `json:"id"`
-	OrderNo       uuid.UUID   `json:"order_no"`
-	Status        OrderStatus `json:"status"`
-	TaskID        string      `json:"task_id,omitempty"`
-	CallbackURL   string      `json:"callback_url,omitempty"`
+	OwnerID     *int64      `json:"-"`
+	ID          int64       `json:"id"`
+	OrderNo     uuid.UUID   `json:"order_no"`
+	Status      OrderStatus `json:"status"`
+	TaskID      string      `json:"task_id,omitempty"`
+	CallbackURL string      `json:"callback_url,omitempty"`
 
-	// 原始信息
 	OriginalURL string      `json:"original_url"`
 	Source      OrderSource `json:"source"`
 
-	// 音频元数据
 	AudioDuration int64  `json:"audio_duration"`
 	AudioFormat   string `json:"audio_format"`
 	SampleRate    int64  `json:"sample_rate"`
@@ -44,12 +43,10 @@ type Order struct {
 	BitRate       int64  `json:"bit_rate"`
 	Codec         string `json:"codec"`
 
-	// S3 存储
 	S3Key       string     `json:"s3_key"`
 	S3URL       string     `json:"s3_url"`
 	S3ExpiresAt *time.Time `json:"s3_expires_at,omitempty"`
 
-	// 可选功能
 	NeedSubtitle    bool `json:"need_subtitle,omitempty"`
 	NeedMeetingNote bool `json:"need_meeting_note,omitempty"`
 
@@ -60,25 +57,24 @@ type Order struct {
 type TranscriptionResult struct {
 	ID            int64     `json:"id"`
 	OrderNo       uuid.UUID `json:"order_no"`
-	ResultS3Key   string    `json:"result_s3_key,omitempty"` // S3 存储 key（转写结果）
-	ResultText    string    `json:"result_text"`             // ASR 原始 JSON 结果（小于阈值时直接存储）
-	SubtitleS3Key string    `json:"subtitle_s3_key,omitempty"` // 字幕 S3 key
+	ResultS3Key   string    `json:"result_s3_key,omitempty"`
+	ResultText    string    `json:"result_text"`
+	SubtitleS3Key string    `json:"subtitle_s3_key,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 }
 
-// TranscriptionResponse ASR 转写结果（与阿里云 FunASR 格式一致）
 type TranscriptionResponse struct {
-	FileURL     string           `json:"file_url"`
-	Properties  AudioProperties  `json:"properties"`
-	Transcripts []Transcript     `json:"transcripts"`
+	FileURL     string          `json:"file_url"`
+	Properties  AudioProperties `json:"properties"`
+	Transcripts []Transcript    `json:"transcripts"`
 }
 
 type AudioProperties struct {
-	AudioFormat                   string `json:"audio_format"`
-	Channels                      []int  `json:"channels"`
-	OriginalSamplingRate          int64  `json:"original_sampling_rate"`
-	OriginalDurationMilliseconds  int64  `json:"original_duration_in_milliseconds"`
+	AudioFormat                  string `json:"audio_format"`
+	Channels                     []int  `json:"channels"`
+	OriginalSamplingRate         int64  `json:"original_sampling_rate"`
+	OriginalDurationMilliseconds int64  `json:"original_duration_in_milliseconds"`
 }
 
 type Transcript struct {
@@ -93,7 +89,7 @@ type Sentence struct {
 	EndTime     int64  `json:"end_time"`
 	Text        string `json:"text"`
 	SentenceID  int64  `json:"sentence_id"`
-	SpeakerID   int64  `json:"speaker_id,omitempty"`
+	SpeakerID   *int64 `json:"speaker_id,omitempty"`
 	Words       []Word `json:"words,omitempty"`
 	Punctuation string `json:"punctuation,omitempty"`
 }
@@ -108,7 +104,7 @@ type Word struct {
 type MeetingSummary struct {
 	ID           int64     `json:"id"`
 	OrderNo      uuid.UUID `json:"order_no"`
-	SummaryS3Key string    `json:"summary_s3_key,omitempty"` // S3 key
+	SummaryS3Key string    `json:"summary_s3_key,omitempty"`
 	SummaryText  string    `json:"summary_text"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`

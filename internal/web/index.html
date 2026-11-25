@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VREC · 录音工作台</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>VREC<span class="brand-detail">录音工作台</span></a>
+  <div id="profile" class="profile" hidden><span id="username"></span><button id="logout" class="secondary">退出登录</button></div>
+</header>
+<main>
+  <p id="startup" class="quiet" role="status">正在检查登录状态…</p>
+  <section id="signin" class="sign-in card" aria-labelledby="signin-title" hidden>
+    <h1 id="signin-title">登录录音工作台</h1>
+    <p class="quiet">使用管理员提供的账号登录。</p>
+    <form id="login-form" action="/auth/login" method="post">
+      <label for="login-name">用户名</label><input id="login-name" name="username" autocomplete="username" maxlength="64" required>
+      <label for="login-password">密码</label>
+      <div class="password-field">
+        <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+        <button id="toggle-password" class="password-toggle" type="button" aria-controls="login-password" aria-label="显示密码"><span class="password-icon" aria-hidden="true"></span></button>
+      </div>
+      <button class="primary" type="submit">登录</button>
+    </form>
+    <p id="login-message" class="feedback" role="status"></p>
+  </section>
+  <section id="workspace" hidden>
+    <div class="intro"><h1>我的录音</h1><p class="quiet">上传录音，查看转写、字幕和会议纪要。</p></div>
+    <div class="layout">
+      <div>
+        <section class="card upload" aria-labelledby="upload-title">
+          <h2 id="upload-title">上传录音</h2>
+          <form id="upload-form" action="/orders/stream" method="post" enctype="multipart/form-data">
+            <label class="file-label" for="audio">音频文件</label>
+            <input id="audio" name="audio" aria-describedby="audio-hint" type="file" accept="audio/*,.m4a,.wma,.opus" required>
+            <p id="audio-hint" class="hint">支持 M4A、MP3、WAV、FLAC 等，最大 1 GB。</p>
+            <button class="primary" type="submit">开始转写</button>
+          </form>
+          <p id="upload-message" class="feedback" role="status"></p>
+        </section>
+        <section class="card library" aria-labelledby="orders-title">
+          <div class="section-head"><h2 id="orders-title">转写记录</h2><button id="refresh" class="secondary">刷新</button></div>
+          <p id="orders-message" class="feedback" role="status"></p>
+          <ul id="orders" class="orders"></ul>
+          <button id="more" class="secondary" hidden>加载更多</button>
+        </section>
+      </div>
+      <section class="card viewer" aria-labelledby="viewer-title">
+        <h2 id="viewer-title" tabindex="-1">录音详情</h2>
+        <p id="order-reference" class="hint order-reference" hidden>订单号 <code id="order-number"></code></p>
+        <p id="viewer-message" class="feedback" role="status">选择一条转写记录查看详情。</p>
+        <div id="viewer-actions" class="actions" hidden>
+          <button class="secondary" data-view="transcript">转写</button>
+          <button class="secondary" data-view="subtitles">字幕</button>
+          <button class="secondary" data-view="meeting_notes">会议纪要</button>
+          <button id="generate" class="primary" hidden>生成</button>
+          <button id="download" class="secondary" hidden>下载</button>
+          <button id="cancel" class="secondary" hidden>取消任务</button>
+        </div>
+        <pre id="viewer-content" tabindex="0" hidden></pre>
+      </section>
+    </div>
+  </section>
+  <dialog id="cancel-dialog" class="card" aria-labelledby="cancel-title" aria-describedby="cancel-description">
+    <h2 id="cancel-title">取消转写任务？</h2>
+    <p id="cancel-description" class="quiet"></p>
+    <form method="dialog" class="dialog-actions">
+      <button type="submit" class="secondary" value="keep" autofocus>保留任务</button>
+      <button type="submit" class="primary" value="cancel">确认取消</button>
+    </form>
+  </dialog>
+</main>
+</body>
+</html>

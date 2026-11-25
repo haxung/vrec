@@ -1,0 +1,15 @@
+### 提交转写
+POST {{ASR_API_URL}}/services/audio/asr/transcription
+Authorization: Bearer {{ASR_API_KEY}}
+Content-Type: application/json
+X-DashScope-Async: enable
+
+{
+  "model": "qwen-audio-3.1-asr-flash-filetrans",
+  "input": { "file_urls": ["{{AUDIO_URL}}"] },
+  "parameters": { "channel_id": [0] }
+}
+
+### 查询转写状态
+GET {{ASR_API_URL}}/tasks/{{TASK_ID}}
+Authorization: Bearer {{ASR_API_KEY}}

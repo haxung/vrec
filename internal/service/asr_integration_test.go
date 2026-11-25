@@ -16,7 +16,8 @@ import (
 
 var (
 	asrAPIKey = flag.String("asr-api-key", "", "Alibaba ASR API Key")
-	asrModel  = flag.String("asr-model", "fun-asr-2025-11-07", "ASR Model Name")
+	asrAPIURL = flag.String("asr-api-url", "https://cn-beijing.maas.qianwenaiapi.com/api/v1", "ASR API base URL")
+	asrModel  = flag.String("asr-model", "qwen-audio-3.1-asr-flash-filetrans", "ASR Model Name")
 	audioURL  = flag.String("audio-url", "", "Audio file URL for testing")
 )
 
@@ -25,12 +26,13 @@ func TestASRService_Transcribe(t *testing.T) {
 		t.Fatal("asr-api-key flag is required")
 	}
 	if *audioURL == "" {
-		panic("audio url is empty")
+		t.Fatal("audio-url flag is required")
 	}
 
 	logger, _ := zap.NewDevelopment()
 	svc := NewASRService(&config.ASRConfig{
 		APIKey: *asrAPIKey,
+		APIURL: *asrAPIURL,
 		Model:  *asrModel,
 	}, logger)
 
@@ -58,12 +60,12 @@ func TestASRService_TranscribeAndWait(t *testing.T) {
 	logger, _ := zap.NewDevelopment()
 	svc := NewASRService(&config.ASRConfig{
 		APIKey: *asrAPIKey,
+		APIURL: *asrAPIURL,
 		Model:  *asrModel,
 	}, logger)
 
 	ctx := context.Background()
 
-	// 1. 提交转写任务
 	resp, err := svc.Transcribe(ctx, &TranscribeRequest{
 		AudioURL: *audioURL,
 		OrderNo:  uuid.New(),
@@ -73,7 +75,6 @@ func TestASRService_TranscribeAndWait(t *testing.T) {
 	}
 	t.Logf("TaskID: %s, Status: %s", resp.TaskID, resp.Status)
 
-	// 2. 轮询等待结果
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 

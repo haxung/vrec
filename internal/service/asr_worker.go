@@ -4,13 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"time"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
-	"vrec/internal/config"
 	"vrec/internal/model"
 )
 
@@ -18,134 +19,137 @@ type ASRWorker struct {
 	orderService *OrderService
 	asrService   *ASRService
 	s3Service    *S3Service
-	cfg          *config.Config
-	logger       *zap.Logger
-	stopCh       chan struct{}
+
+	logger *zap.Logger
 }
 
-func NewASRWorker(orderService *OrderService, asrService *ASRService, s3Service *S3Service, cfg *config.Config, logger *zap.Logger) *ASRWorker {
+func NewASRWorker(orderService *OrderService, asrService *ASRService, s3Service *S3Service, logger *zap.Logger) *ASRWorker {
 	return &ASRWorker{
 		orderService: orderService,
 		asrService:   asrService,
 		s3Service:    s3Service,
-		cfg:          cfg,
-		logger:       logger,
-		stopCh:       make(chan struct{}),
+
+		logger: logger,
 	}
 }
 
-func (w *ASRWorker) Start() {
+func (w *ASRWorker) Start(ctx context.Context) {
 	w.logger.Info("asr worker started")
-	ticker := time.NewTicker(1 * time.Minute)
+	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
+	defer w.logger.Info("asr worker stopped")
 
 	for {
+		w.poll(ctx)
 		select {
-		case <-w.stopCh:
-			w.logger.Info("asr worker stopped")
+		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			w.poll()
 		}
 	}
 }
 
-func (w *ASRWorker) Stop() {
-	close(w.stopCh)
-}
-
-func (w *ASRWorker) poll() {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	orders, err := w.orderService.GetProcessingOrders(ctx)
+func (w *ASRWorker) poll(ctx context.Context) {
+	orders, err := w.orderService.GetRecoverableOrders(ctx)
 	if err != nil {
-		w.logger.Error("failed to get processing orders", zap.Error(err))
+		if ctx.Err() == nil {
+			w.logger.Error("failed to load recoverable orders", zap.Error(err))
+		}
 		return
 	}
-
-	if len(orders) == 0 {
-		return
-	}
-
-	w.logger.Info("polling asr tasks", zap.Int("count", len(orders)))
-
 	for _, order := range orders {
-		if order.TaskID == "" {
-			continue
+		if ctx.Err() != nil {
+			return
 		}
+		attempt, cancel := context.WithTimeout(ctx, 30*time.Second)
+		w.process(attempt, order)
+		cancel()
+	}
+}
 
-		status, resultURL, err := w.asrService.GetStatus(ctx, order.TaskID)
-		if err != nil {
-			w.logger.Error("failed to get task status",
-				zap.String("task_id", order.TaskID),
-				zap.Error(err),
-			)
-			continue
-		}
+func (w *ASRWorker) process(ctx context.Context, order *model.Order) {
+	if order.TaskID == "" {
+		w.submit(ctx, order)
+		return
+	}
 
-		switch status {
-		case TaskStatusSUCCEEDED:
-			w.handleSuccess(ctx, order, resultURL)
-		case TaskStatusFAILED, TaskStatusCANCELED:
+	status, resultURL, err := w.asrService.GetStatus(ctx, order.TaskID)
+	if err != nil {
+		w.logger.Warn("failed to query ASR task", zap.String("order_no", order.OrderNo.String()), zap.Error(err))
+		return
+	}
+	switch status {
+	case TaskStatusSUCCEEDED:
+		w.handleSuccess(ctx, order, resultURL)
+	case TaskStatusFAILED, TaskStatusCANCELED:
+		w.handleFailed(ctx, order.OrderNo)
+	}
+}
+
+func (w *ASRWorker) submit(ctx context.Context, order *model.Order) {
+	audioURL, err := w.s3Service.GeneratePresignedURLByS3Key(ctx, order.S3Key)
+	if err != nil {
+		w.logger.Warn("failed to sign queued audio", zap.String("order_no", order.OrderNo.String()), zap.Error(err))
+		return
+	}
+	task, err := w.asrService.Transcribe(ctx, &TranscribeRequest{
+		AudioURL: audioURL, CallbackURL: w.asrService.GetCallbackURL(), OrderNo: order.OrderNo,
+	})
+	if err != nil {
+		w.logger.Warn("failed to submit queued order", zap.String("order_no", order.OrderNo.String()), zap.Error(err))
+		var rejected *asrSubmitHTTPError
+		if errors.As(err, &rejected) && rejected.status >= 400 && rejected.status < 500 &&
+			rejected.status != http.StatusRequestTimeout && rejected.status != http.StatusTooManyRequests {
 			w.handleFailed(ctx, order.OrderNo)
+		}
+		return
+	}
+
+	// Save accepted task IDs during shutdown.
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	changed, err := w.orderService.MarkProcessing(saveCtx, order.OrderNo, task.TaskID)
+	if err != nil {
+		w.logger.Error("failed to save ASR task ID", zap.String("order_no", order.OrderNo.String()), zap.Error(err))
+	}
+	if err == nil && !changed {
+		if err := w.asrService.CancelTask(saveCtx, task.TaskID); err != nil {
+			w.logger.Warn("failed to cancel unused ASR task", zap.Error(err))
 		}
 	}
 }
 
 func (w *ASRWorker) handleSuccess(ctx context.Context, order *model.Order, resultURL string) {
-	// 1. 下载转写结果内容
 	resultText, err := w.downloadTranscription(ctx, resultURL)
 	if err != nil {
 		w.logger.Error("failed to download transcription",
 			zap.String("order_no", order.OrderNo.String()),
 			zap.Error(err),
 		)
-		resultText = ""
+		return
 	}
 
-	var s3Key string
-	// 2. 上传到 S3
-	if resultText != "" {
-		s3Key = w.s3Service.GenerateKeyWithFilename("transcription", "transcription.json")
-		_, err := w.s3Service.Upload(ctx, s3Key, bytes.NewReader([]byte(resultText)), int64(len(resultText)), "application/json")
-		if err != nil {
-			w.logger.Warn("failed to upload to s3, will store locally",
-				zap.String("order_no", order.OrderNo.String()),
-				zap.Error(err),
-			)
-			// S3 上传失败时检查阈值
-			if int64(len(resultText)) < 1048576 { // 1MB default threshold
-				s3Key = "" // 内容小于阈值，存储在数据库
-			} else {
-				w.logger.Error("transcription too large to store locally",
-					zap.String("order_no", order.OrderNo.String()),
-					zap.Int64("size", int64(len(resultText))),
-				)
-				return
-			}
+	s3Key := w.s3Service.GenerateKeyWithFilename("transcription", "transcription.json")
+	_, err = w.s3Service.Upload(ctx, s3Key, bytes.NewReader([]byte(resultText)), int64(len(resultText)), "application/json")
+	if err != nil {
+		if len(resultText) >= 1<<20 {
+			w.logger.Error("failed to upload large transcription", zap.String("order_no", order.OrderNo.String()),
+				zap.Int("size", len(resultText)), zap.Error(err))
+			return
 		}
+		w.logger.Warn("failed to upload transcription, saving in SQLite", zap.String("order_no", order.OrderNo.String()), zap.Error(err))
+		s3Key = ""
 	}
 
-	// 3. 保存转写结果
-	if err := w.orderService.CreateTranscriptionResult(ctx, order.OrderNo, s3Key, resultText); err != nil {
-		w.logger.Error("failed to save transcription result",
-			zap.String("order_no", order.OrderNo.String()),
-			zap.Error(err),
-		)
+	completed, err := w.orderService.CompleteOrder(ctx, order.OrderNo, s3Key, resultText)
+	if err != nil {
+		w.logger.Error("failed to complete order", zap.String("order_no", order.OrderNo.String()), zap.Error(err))
+		return
+	}
+	if !completed {
 		return
 	}
 
-	// 4. 更新订单状态
-	if err := w.orderService.UpdateStatus(ctx, order.OrderNo, model.OrderStatusSuccess); err != nil {
-		w.logger.Error("failed to update order status",
-			zap.String("order_no", order.OrderNo.String()),
-			zap.Error(err),
-		)
-		return
-	}
-
-	// 5. 如果有回调地址，主动推送转写结果
 	if order.CallbackURL != "" {
 		w.deliverCallback(ctx, order, s3Key, resultText)
 	}
@@ -169,7 +173,7 @@ func (w *ASRWorker) downloadTranscription(ctx context.Context, url string) (stri
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return "", err
+		return "", fmt.Errorf("download transcription: HTTP %d", resp.StatusCode)
 	}
 
 	body, err := io.ReadAll(resp.Body)
@@ -177,11 +181,13 @@ func (w *ASRWorker) downloadTranscription(ctx context.Context, url string) (stri
 		return "", err
 	}
 
+	if len(bytes.TrimSpace(body)) == 0 {
+		return "", errors.New("empty transcription result")
+	}
 	return string(body), nil
 }
 
 func (w *ASRWorker) deliverCallback(ctx context.Context, order *model.Order, s3Key string, resultText string) {
-	// 获取实际内容：优先使用 resultText，否则从 S3 下载
 	content := resultText
 	if content == "" && s3Key != "" {
 		presignedURL, err := w.s3Service.GeneratePresignedURLByS3Key(ctx, s3Key)
@@ -190,14 +196,13 @@ func (w *ASRWorker) deliverCallback(ctx context.Context, order *model.Order, s3K
 		}
 	}
 
-	// 解析 ASR 原始结果，返回结构化数据
 	var asrResult model.TranscriptionResponse
 	if err := json.Unmarshal([]byte(content), &asrResult); err != nil {
 		callbackPayload := map[string]interface{}{
-			"order_no":         order.OrderNo.String(),
-			"status":           "success",
-			"result_text":      content,
-			"need_subtitle":    order.NeedSubtitle,
+			"order_no":          order.OrderNo.String(),
+			"status":            "success",
+			"result_text":       content,
+			"need_subtitle":     order.NeedSubtitle,
 			"need_meeting_note": order.NeedMeetingNote,
 		}
 		body, _ := json.Marshal(callbackPayload)
@@ -206,12 +211,12 @@ func (w *ASRWorker) deliverCallback(ctx context.Context, order *model.Order, s3K
 	}
 
 	callbackPayload := map[string]interface{}{
-		"order_no":         order.OrderNo.String(),
-		"status":           "success",
-		"file_url":         asrResult.FileURL,
-		"properties":       asrResult.Properties,
-		"transcripts":      asrResult.Transcripts,
-		"need_subtitle":    order.NeedSubtitle,
+		"order_no":          order.OrderNo.String(),
+		"status":            "success",
+		"file_url":          asrResult.FileURL,
+		"properties":        asrResult.Properties,
+		"transcripts":       asrResult.Transcripts,
+		"need_subtitle":     order.NeedSubtitle,
 		"need_meeting_note": order.NeedMeetingNote,
 	}
 

@@ -2,34 +2,33 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"vrec/internal/model"
 )
 
 type OrderRepository struct {
-	db *pgxpool.Pool
+	db *sql.DB
 }
 
-func NewOrderRepository(db *pgxpool.Pool) *OrderRepository {
+func NewOrderRepository(db *sql.DB) *OrderRepository {
 	return &OrderRepository{db: db}
 }
 
 func (r *OrderRepository) Create(ctx context.Context, order *model.Order) error {
 	query := `
 		INSERT INTO orders (
-			order_no, status, task_id, callback_url,
+			owner_id, order_no, status, task_id, callback_url,
 			original_url, source,
 			audio_duration, audio_format, sample_rate, channels, bit_rate, codec,
 			s3_key, s3_url, s3_expires_at,
 			need_subtitle, need_meeting_note
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		RETURNING id, created_at, updated_at`
-	return r.db.QueryRow(ctx, query,
-		order.OrderNo, order.Status, order.TaskID, order.CallbackURL,
+	return r.db.QueryRowContext(ctx, query,
+		order.OwnerID, order.OrderNo, order.Status, order.TaskID, order.CallbackURL,
 		order.OriginalURL, order.Source,
 		order.AudioDuration, order.AudioFormat, order.SampleRate, order.Channels, order.BitRate, order.Codec,
 		order.S3Key, order.S3URL, order.S3ExpiresAt,
@@ -45,9 +44,9 @@ func (r *OrderRepository) GetByOrderNo(ctx context.Context, orderNo uuid.UUID) (
 			s3_key, s3_url, s3_expires_at,
 			need_subtitle, need_meeting_note,
 			created_at, updated_at
-		FROM orders WHERE order_no = $1`
+		FROM orders WHERE order_no = ?`
 	order := &model.Order{}
-	err := r.db.QueryRow(ctx, query, orderNo).
+	err := r.db.QueryRowContext(ctx, query, orderNo).
 		Scan(
 			&order.ID, &order.OrderNo, &order.Status, &order.TaskID, &order.CallbackURL,
 			&order.OriginalURL, &order.Source,
@@ -56,15 +55,15 @@ func (r *OrderRepository) GetByOrderNo(ctx context.Context, orderNo uuid.UUID) (
 			&order.NeedSubtitle, &order.NeedMeetingNote,
 			&order.CreatedAt, &order.UpdatedAt,
 		)
-	if err == pgx.ErrNoRows {
+	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	return order, err
 }
 
-func (r *OrderRepository) GetAll(ctx context.Context, limit int, afterOrderNo string, afterCreatedAt time.Time) ([]*model.Order, error) {
+func (r *OrderRepository) GetAll(ctx context.Context, ownerID *int64, limit int, afterOrderNo string, afterCreatedAt time.Time) ([]*model.Order, error) {
 	var query string
-	var rows pgx.Rows
+	var rows *sql.Rows
 	var err error
 
 	if afterOrderNo != "" {
@@ -75,10 +74,10 @@ func (r *OrderRepository) GetAll(ctx context.Context, limit int, afterOrderNo st
 				s3_key, s3_url, s3_expires_at,
 				need_subtitle, need_meeting_note,
 				created_at, updated_at
-			FROM orders WHERE (created_at, order_no) < ($1, $2)
+			FROM orders WHERE owner_id IS ? AND (created_at, order_no) < (?, ?)
 			ORDER BY created_at DESC, order_no DESC
-			LIMIT $3`
-		rows, err = r.db.Query(ctx, query, afterCreatedAt, afterOrderNo, limit)
+			LIMIT ?`
+		rows, err = r.db.QueryContext(ctx, query, ownerID, afterCreatedAt.UTC().Format("2006-01-02 15:04:05.000"), afterOrderNo, limit)
 	} else {
 		query = `
 			SELECT id, order_no, status, task_id, callback_url,
@@ -87,10 +86,10 @@ func (r *OrderRepository) GetAll(ctx context.Context, limit int, afterOrderNo st
 				s3_key, s3_url, s3_expires_at,
 				need_subtitle, need_meeting_note,
 				created_at, updated_at
-			FROM orders
+			FROM orders WHERE owner_id IS ?
 			ORDER BY created_at DESC, order_no DESC
-			LIMIT $1`
-		rows, err = r.db.Query(ctx, query, limit)
+			LIMIT ?`
+		rows, err = r.db.QueryContext(ctx, query, ownerID, limit)
 	}
 	if err != nil {
 		return nil, err
@@ -117,24 +116,56 @@ func (r *OrderRepository) GetAll(ctx context.Context, limit int, afterOrderNo st
 }
 
 func (r *OrderRepository) UpdateStatus(ctx context.Context, orderNo uuid.UUID, status model.OrderStatus) error {
-	query := `UPDATE orders SET status = $1 WHERE order_no = $2`
-	_, err := r.db.Exec(ctx, query, status, orderNo)
+	_, err := r.db.ExecContext(ctx, "UPDATE orders SET status = ? WHERE order_no = ? AND status IN ('pending', 'processing')", status, orderNo)
 	return err
 }
 
-func (r *OrderRepository) UpdateS3Info(ctx context.Context, orderNo uuid.UUID, s3URL, s3Key string, expiresAt *time.Time) error {
-	query := `UPDATE orders SET s3_url = $1, s3_key = $2, s3_expires_at = $3 WHERE order_no = $4`
-	_, err := r.db.Exec(ctx, query, s3URL, s3Key, expiresAt, orderNo)
-	return err
+func (r *OrderRepository) MarkProcessing(ctx context.Context, orderNo uuid.UUID, taskID string) (bool, error) {
+	result, err := r.db.ExecContext(ctx, `UPDATE orders SET task_id = ?, status = 'processing'
+		WHERE order_no = ? AND status IN ('pending', 'processing') AND COALESCE(task_id, '') = ''`, taskID, orderNo)
+	if err != nil {
+		return false, err
+	}
+	count, err := result.RowsAffected()
+	return count != 0, err
 }
 
-func (r *OrderRepository) UpdateTaskID(ctx context.Context, orderNo uuid.UUID, taskID string) error {
-	query := `UPDATE orders SET task_id = $1 WHERE order_no = $2`
-	_, err := r.db.Exec(ctx, query, taskID, orderNo)
-	return err
+func (r *OrderRepository) CompleteOrder(ctx context.Context, orderNo uuid.UUID, s3Key, text string) (bool, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+
+	result, err := tx.ExecContext(ctx, "UPDATE orders SET status = 'success' WHERE order_no = ? AND status = 'processing'", orderNo)
+	if err != nil {
+		return false, err
+	}
+	count, err := result.RowsAffected()
+	if err != nil || count == 0 {
+		return false, err
+	}
+	// Older versions could save a result before committing the order status.
+	result, err = tx.ExecContext(ctx, "UPDATE transcription_results SET result_s3_key = ?, result_text = ? WHERE order_no = ?", s3Key, text, orderNo)
+	if err != nil {
+		return false, err
+	}
+	count, err = result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if count == 0 {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO transcription_results(order_no, result_s3_key, result_text, subtitle_s3_key) VALUES (?, ?, ?, '')", orderNo, s3Key, text); err != nil {
+			return false, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
-func (r *OrderRepository) GetProcessingOrders(ctx context.Context) ([]*model.Order, error) {
+func (r *OrderRepository) GetRecoverableOrders(ctx context.Context) ([]*model.Order, error) {
 	query := `
 		SELECT id, order_no, status, task_id, callback_url,
 			original_url, source,
@@ -143,10 +174,10 @@ func (r *OrderRepository) GetProcessingOrders(ctx context.Context) ([]*model.Ord
 			need_subtitle, need_meeting_note,
 			created_at, updated_at
 		FROM orders
-		WHERE status = 'processing' AND task_id != ''
-		ORDER BY created_at ASC
-		LIMIT 100`
-	rows, err := r.db.Query(ctx, query)
+		WHERE status IN ('pending', 'processing')
+			AND (COALESCE(task_id, '') <> '' OR COALESCE(s3_key, '') <> '')
+		ORDER BY created_at ASC`
+	rows, err := r.db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -171,8 +202,17 @@ func (r *OrderRepository) GetProcessingOrders(ctx context.Context) ([]*model.Ord
 	return orders, rows.Err()
 }
 
-func (r *OrderRepository) CancelOrder(ctx context.Context, orderNo uuid.UUID) error {
-	query := `UPDATE orders SET status = 'canceled' WHERE order_no = $1 AND status = 'processing'`
-	_, err := r.db.Exec(ctx, query, orderNo)
-	return err
+func (r *OrderRepository) CancelOrder(ctx context.Context, orderNo uuid.UUID) (bool, error) {
+	result, err := r.db.ExecContext(ctx, "UPDATE orders SET status = 'canceled' WHERE order_no = ? AND status IN ('pending', 'processing')", orderNo)
+	if err != nil {
+		return false, err
+	}
+	count, err := result.RowsAffected()
+	return count != 0, err
+}
+
+func (r *OrderRepository) IsOwnedBy(ctx context.Context, orderNo string, ownerID int64) (bool, error) {
+	var owned bool
+	err := r.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM orders WHERE order_no = ? AND owner_id = ?)", orderNo, ownerID).Scan(&owned)
+	return owned, err
 }

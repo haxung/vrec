@@ -213,3 +213,9 @@ $RECYCLE.BIN/
 local
 *.log
 bin
+!/cmd/local/
+/cmd/local/*
+!/cmd/local/main.go
+!/cmd/local/config.toml.example
+/vrec.db
+/vrec.db-*

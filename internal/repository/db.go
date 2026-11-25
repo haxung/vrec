@@ -1,25 +1,58 @@
 package repository
 
 import (
-	"context"
+	"database/sql"
+	_ "embed"
 	"fmt"
+	"net/url"
+	"path/filepath"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/mattn/go-sqlite3"
 	"vrec/internal/config"
 )
 
-func NewDB(cfg *config.DBConfig) (*pgxpool.Pool, error) {
-	dsn := fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable",
-		cfg.Username, cfg.Password, cfg.Host, cfg.Port, cfg.Name)
+//go:embed schema.sql
+var schema string
 
-	pool, err := pgxpool.New(context.Background(), dsn)
+func NewDB(cfg *config.DBConfig) (*sql.DB, error) {
+	path, err := filepath.Abs(cfg.Path)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create db pool: %w", err)
+		return nil, fmt.Errorf("resolve SQLite path: %w", err)
 	}
-
-	if err := pool.Ping(context.Background()); err != nil {
-		return nil, fmt.Errorf("failed to ping db: %w", err)
+	dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "_foreign_keys=on&_busy_timeout=5000"}
+	db, err := sql.Open("sqlite3", dsn.String())
+	if err != nil {
+		return nil, fmt.Errorf("open SQLite: %w", err)
 	}
+	db.SetMaxOpenConns(1)
 
-	return pool, nil
+	if err := initializeSchema(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("initialize SQLite schema: %w", err)
+	}
+	return db, nil
+}
+
+func initializeSchema(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(schema); err != nil {
+		return err
+	}
+	var ownerColumn int
+	if err := tx.QueryRow("SELECT count(*) FROM pragma_table_info('orders') WHERE name = 'owner_id'").Scan(&ownerColumn); err != nil {
+		return err
+	}
+	if ownerColumn == 0 {
+		if _, err := tx.Exec("ALTER TABLE orders ADD COLUMN owner_id INTEGER REFERENCES accounts(id)"); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec("CREATE INDEX IF NOT EXISTS idx_orders_owner ON orders(owner_id, created_at, order_no)"); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

@@ -2,38 +2,37 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"vrec/internal/model"
 )
 
 type MeetingSummaryRepository struct {
-	db *pgxpool.Pool
+	db *sql.DB
 }
 
-func NewMeetingSummaryRepository(db *pgxpool.Pool) *MeetingSummaryRepository {
+func NewMeetingSummaryRepository(db *sql.DB) *MeetingSummaryRepository {
 	return &MeetingSummaryRepository{db: db}
 }
 
 func (r *MeetingSummaryRepository) Create(ctx context.Context, summary *model.MeetingSummary) error {
 	query := `
 		INSERT INTO meeting_summaries (order_no, summary_s3_key, summary_text)
-		VALUES ($1, $2, $3)
+		VALUES (?, ?, ?)
 		RETURNING id, created_at`
-	return r.db.QueryRow(ctx, query, summary.OrderNo, summary.SummaryS3Key, summary.SummaryText).
+	return r.db.QueryRowContext(ctx, query, summary.OrderNo, summary.SummaryS3Key, summary.SummaryText).
 		Scan(&summary.ID, &summary.CreatedAt)
 }
 
 func (r *MeetingSummaryRepository) GetByOrderNo(ctx context.Context, orderNo uuid.UUID) (*model.MeetingSummary, error) {
 	query := `
 		SELECT id, order_no, summary_s3_key, summary_text, created_at
-		FROM meeting_summaries WHERE order_no = $1`
+		FROM meeting_summaries WHERE order_no = ?`
 	summary := &model.MeetingSummary{}
-	err := r.db.QueryRow(ctx, query, orderNo).
+	err := r.db.QueryRowContext(ctx, query, orderNo).
 		Scan(&summary.ID, &summary.OrderNo, &summary.SummaryS3Key, &summary.SummaryText, &summary.CreatedAt)
-	if err == pgx.ErrNoRows {
+	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	return summary, err

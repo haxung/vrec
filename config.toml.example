@@ -1,18 +1,12 @@
-# VREC 配置文件
-# 复制此文件为 config.toml 并修改相应配置
-
 [server]
 port = "8080"
+secure_cookie = false # HTTPS 反向代理部署时设为 true
 
 [database]
-host = "localhost"
-port = "5432"
-username = "postgres"
-password = "postgres"
-name = "vrec"
+path = "vrec.db"
 
 [s3]
-endpoint = "s3.amazonaws.com"
+endpoint = "https://s3.amazonaws.com"
 access_key = ""
 secret_key = ""
 bucket = "vrec"
@@ -21,28 +15,22 @@ url_expire_days = 3
 
 [asr]
 api_key = ""
-model = "fun-asr"              # ASR 模型名称：fun-asr、fun-asr-2025-11-07、fun-asr-mtl
+api_url = "https://cn-beijing.maas.qianwenaiapi.com/api/v1"
+model = "qwen-audio-3.1-asr-flash-filetrans"
 
 [llm]
 enabled = false
-api_url = ""                      # LLM API 地址（如 OpenAI compatible API）
-api_key = ""                      # LLM API Key
-model = "gpt-3.5-turbo"          # 默认模型
-meeting_summary_prompt = '''你是一个专业的会议纪要生成助手。请根据提供的会议转写文本，生成结构化的会议纪要，包括：
-  1. 会议主题/标题
-  2. 会议时间（如果提到）
-  3. 与会人员（如果提到）
-  4. 会议要点/讨论内容
-  5. 会议决议/下一步行动
-
-请用中文回复，只输出会议纪要内容，不要有其他解释。'''  # 会议纪要 prompt 模板
-temperature = 0.7                 # 生成温度，0-2 之间，越高越随机
+api_url = ""
+api_key = ""
+model = "gpt-3.5-turbo"
+meeting_summary_prompt = "" # 留空使用内置提示词
+temperature = 0.7
 
 [logger]
 level = "info"
 format = "json"
-path = "app.log"              # 日志文件路径，为空则仅输出到 stderr
-max_size = 100                # 单个日志文件最大大小（MB）
-max_backups = 30              # 保留的旧日志文件数量
-max_age = 7                   # 旧日志文件保留天数
-compress = true               # 是否压缩旧日志文件
+path = "app.log" # 留空输出到 stderr
+max_size = 100
+max_backups = 30
+max_age = 7
+compress = true

@@ -22,49 +22,47 @@ type InputConfig struct {
 }
 
 type ServerConfig struct {
-	Port string `toml:"port"` // 服务端口，默认 8080
+	Port         string `toml:"port"`
+	SecureCookie bool   `toml:"secure_cookie"`
 }
 
 type DBConfig struct {
-	Host     string `toml:"host"`     // 数据库地址
-	Port     string `toml:"port"`     // 数据库端口
-	Username string `toml:"username"` // 用户名
-	Password string `toml:"password"` // 密码
-	Name     string `toml:"name"`     // 数据库名
+	Path string `toml:"path"`
 }
 
 type S3Config struct {
-	Endpoint      string `toml:"endpoint"`        // S3 端点（如 MinIO 地址）
-	AccessKey     string `toml:"access_key"`      // 访问密钥
-	SecretKey     string `toml:"secret_key"`      // 密钥
-	Bucket        string `toml:"bucket"`          // Bucket 名称
-	Region        string `toml:"region"`          // 区域
+	Endpoint      string `toml:"endpoint"`
+	AccessKey     string `toml:"access_key"`
+	SecretKey     string `toml:"secret_key"`
+	Bucket        string `toml:"bucket"`
+	Region        string `toml:"region"`
 	URLExpireDays int    `toml:"url_expire_days"` // 预签名 URL 有效期（天）
 }
 
 type ASRConfig struct {
-	APIKey      string `toml:"api_key"`      // 阿里云 FunAudio ASR API Key
-	CallbackURL string `toml:"callback_url"` // 回调地址（当前通过轮询实现，可不配置）
-	Model       string `toml:"model"`        // ASR 模型名称，默认 FunAudioASR
+	APIKey      string `toml:"api_key"`
+	APIURL      string `toml:"api_url"` // API 基础地址，包含 /api/v1
+	CallbackURL string `toml:"callback_url"`
+	Model       string `toml:"model"`
 }
 
 type LLMConfig struct {
-	Enabled              bool    `toml:"enabled"`               // 是否启用 LLM 功能
-	APIURL               string  `toml:"api_url"`              // LLM API 地址
-	APIKey               string  `toml:"api_key"`              // LLM API Key
-	Model                string  `toml:"model"`                // 模型名称
-	MeetingSummaryPrompt string  `toml:"meeting_summary_prompt"` // 会议纪要 prompt 模板
-	Temperature          float64 `toml:"temperature"`           // 生成温度，0-2 之间，越高越随机
+	Enabled              bool    `toml:"enabled"`
+	APIURL               string  `toml:"api_url"`
+	APIKey               string  `toml:"api_key"`
+	Model                string  `toml:"model"`
+	MeetingSummaryPrompt string  `toml:"meeting_summary_prompt"`
+	Temperature          float64 `toml:"temperature"`
 }
 
 type LoggerConfig struct {
-	Level      string `toml:"level"`       // 日志级别：debug/info/warn/error
-	Format     string `toml:"format"`      // 日志格式：json/console
-	Path       string `toml:"path"`        // 日志文件路径（为空则仅输出到 stderr）
-	MaxSize    int    `toml:"max_size"`    // 单个日志文件最大大小（MB），默认 100
-	MaxBackups int    `toml:"max_backups"` // 保留的旧日志文件数量，默认 30
-	MaxAge     int    `toml:"max_age"`     // 旧日志文件保留天数，默认 7
-	Compress   bool   `toml:"compress"`    // 是否压缩旧日志文件，默认 true
+	Level      string `toml:"level"`
+	Format     string `toml:"format"`
+	Path       string `toml:"path"`     // 日志文件路径（为空则仅输出到 stderr）
+	MaxSize    int    `toml:"max_size"` // 单个日志文件最大大小（MB），默认 100
+	MaxBackups int    `toml:"max_backups"`
+	MaxAge     int    `toml:"max_age"` // 旧日志文件保留天数，默认 7
+	Compress   bool   `toml:"compress"`
 }
 
 func Load(path string) (*Config, error) {
@@ -86,17 +84,8 @@ func setDefaults(cfg *Config) {
 	if cfg.Server.Port == "" {
 		cfg.Server.Port = "8080"
 	}
-	if cfg.DB.Host == "" {
-		cfg.DB.Host = "localhost"
-	}
-	if cfg.DB.Port == "" {
-		cfg.DB.Port = "5432"
-	}
-	if cfg.DB.Username == "" {
-		cfg.DB.Username = "postgres"
-	}
-	if cfg.DB.Name == "" {
-		cfg.DB.Name = "vrec"
+	if cfg.DB.Path == "" {
+		cfg.DB.Path = "vrec.db"
 	}
 	if cfg.S3.Bucket == "" {
 		cfg.S3.Bucket = "vrec"
@@ -120,12 +109,9 @@ func setDefaults(cfg *Config) {
 		cfg.Logger.MaxAge = 7
 	}
 	if cfg.ASR.Model == "" {
-		cfg.ASR.Model = "fun-asr" // 默认模型
-	}
-	if cfg.LLM.MeetingSummaryPrompt == "" {
-		cfg.LLM.MeetingSummaryPrompt = "请根据以下会议录音转写文本，提取关键信息，生成会议纪要：\n{{text}}"
+		cfg.ASR.Model = "fun-asr"
 	}
 	if cfg.LLM.Temperature == 0 {
-		cfg.LLM.Temperature = 0.7 // 默认温度
+		cfg.LLM.Temperature = 0.7
 	}
 }

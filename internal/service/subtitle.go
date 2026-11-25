@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"vrec/internal/config"
 	"vrec/internal/model"
 	"vrec/internal/repository"
 
@@ -16,30 +15,21 @@ import (
 )
 
 type SubtitleService struct {
-	cfg        *config.Config
 	s3Service  *S3Service
 	resultRepo *repository.TranscriptionResultRepository
 	logger     *zap.Logger
 }
 
-func NewSubtitleService(cfg *config.Config, s3Service *S3Service, resultRepo *repository.TranscriptionResultRepository, logger *zap.Logger) *SubtitleService {
+func NewSubtitleService(s3Service *S3Service, resultRepo *repository.TranscriptionResultRepository, logger *zap.Logger) *SubtitleService {
 	return &SubtitleService{
-		cfg:        cfg,
 		s3Service:  s3Service,
 		resultRepo: resultRepo,
 		logger:     logger,
 	}
 }
 
-type GenerateSubtitleRequest struct {
-	OrderNo  uuid.UUID
-	AudioURL string
-	Format   string
-}
-
-func (s *SubtitleService) GenerateSubtitle(ctx context.Context, req *GenerateSubtitleRequest) (*model.TranscriptionResult, error) {
-	// 获取转写结果
-	result, err := s.resultRepo.GetByOrderNo(ctx, req.OrderNo)
+func (s *SubtitleService) GenerateSubtitle(ctx context.Context, orderNo uuid.UUID) (*model.TranscriptionResult, error) {
+	result, err := s.resultRepo.GetByOrderNo(ctx, orderNo)
 	if err != nil {
 		return nil, fmt.Errorf("get transcription result failed: %w", err)
 	}
@@ -47,26 +37,22 @@ func (s *SubtitleService) GenerateSubtitle(ctx context.Context, req *GenerateSub
 		return nil, fmt.Errorf("transcription result not found")
 	}
 
-	// 生成字幕文件（SRT格式）
 	srtContent, err := s.generateSRTFromASR(result.ResultText)
 	if err != nil {
 		return nil, err
 	}
 
-	// 上传字幕到 S3
 	subtitleS3Key := s.s3Service.GenerateKeyWithFilename("subtitle", "subtitle.srt")
 	_, err = s.s3Service.Upload(ctx, subtitleS3Key, strings.NewReader(srtContent), int64(len(srtContent)), "application/x-subrip")
 	if err != nil {
 		s.logger.Warn("failed to upload subtitle to s3",
-			zap.String("order_no", req.OrderNo.String()),
+			zap.String("order_no", orderNo.String()),
 			zap.Error(err),
 		)
-		// S3 上传失败，内容小于阈值时存储在 ResultText 中（这里字幕一般较小，不做本地存储）
 		subtitleS3Key = ""
 	}
 
-	// 更新 transcription_results 的 subtitle_s3_key
-	err = s.resultRepo.UpdateSubtitle(ctx, req.OrderNo, subtitleS3Key)
+	err = s.resultRepo.UpdateSubtitle(ctx, orderNo, subtitleS3Key)
 	if err != nil {
 		return nil, fmt.Errorf("update subtitle failed: %w", err)
 	}
@@ -74,7 +60,7 @@ func (s *SubtitleService) GenerateSubtitle(ctx context.Context, req *GenerateSub
 	result.SubtitleS3Key = subtitleS3Key
 
 	s.logger.Info("subtitle generated",
-		zap.String("order_no", req.OrderNo.String()),
+		zap.String("order_no", orderNo.String()),
 		zap.String("subtitle_s3_key", subtitleS3Key),
 	)
 
@@ -90,7 +76,6 @@ func (s *SubtitleService) GetSubtitleContent(ctx context.Context, orderNo uuid.U
 		return "", fmt.Errorf("transcription result not found")
 	}
 
-	// 优先从 S3 下载字幕
 	if result.SubtitleS3Key != "" {
 		data, err := s.s3Service.Download(ctx, result.SubtitleS3Key)
 		if err == nil && len(data) > 0 {
@@ -110,7 +95,6 @@ func formatSRTTime(d time.Duration) string {
 	return fmt.Sprintf("%02d:%02d:%02d,%03d", hours, minutes, seconds, millis)
 }
 
-// generateSRTFromASR 从 ASR 结果生成 SRT 字幕（使用精确时间戳）
 func (s *SubtitleService) generateSRTFromASR(asrJSON string) (string, error) {
 	if asrJSON == "" {
 		return "", nil
@@ -118,7 +102,6 @@ func (s *SubtitleService) generateSRTFromASR(asrJSON string) (string, error) {
 
 	var transcription model.TranscriptionResponse
 	if err := json.Unmarshal([]byte(asrJSON), &transcription); err != nil {
-		// ASR 结果解析失败，返回错误
 		return "", err
 	}
 

@@ -4,20 +4,16 @@ import (
 	"fmt"
 )
 
-// 错误码枚举
 type ErrorCode int
 
 const (
-	// 通用错误 (1xxx)
 	ErrCodeInternalError ErrorCode = 1001
 
-	// 参数错误 (1xxx)
 	ErrCodeInvalidParams ErrorCode = 1002
 	ErrCodeAudioTooLarge ErrorCode = 1003
 	ErrCodeAudioTooLong  ErrorCode = 1004
 	ErrCodeRateLimit     ErrorCode = 1006
 
-	// 订单/业务错误 (5xxx)
 	ErrCodeOrderNotFound       ErrorCode = 5001
 	ErrCodeOrderStatusInvalid  ErrorCode = 5002
 	ErrCodeResultNotFound      ErrorCode = 5003
@@ -55,7 +51,6 @@ func (c ErrorCode) String() string {
 	}
 }
 
-// 错误定义
 type AppError struct {
 	Code ErrorCode `json:"code"`
 	Msg  string    `json:"msg"`
@@ -73,7 +68,6 @@ func (e *AppError) Unwrap() error {
 	return e.Err
 }
 
-// 预定义错误实例
 var (
 	ErrInternalError = &AppError{Code: ErrCodeInternalError, Msg: ErrCodeInternalError.String()}
 	ErrInvalidParams = &AppError{Code: ErrCodeInvalidParams, Msg: ErrCodeInvalidParams.String()}
@@ -89,17 +83,14 @@ var (
 	ErrLLMNotEnabled       = &AppError{Code: ErrCodeLLMNotEnabled, Msg: ErrCodeLLMNotEnabled.String()}
 )
 
-// New 创建新错误
 func New(code ErrorCode, msg string) *AppError {
 	return &AppError{Code: code, Msg: msg}
 }
 
-// Wrap 包装错误
 func Wrap(err error, code ErrorCode, msg string) *AppError {
 	return &AppError{Code: code, Msg: msg, Err: err}
 }
 
-// Is 判断错误是否相同
 func Is(err, target error) bool {
 	if e, ok := err.(*AppError); ok {
 		if t, ok := target.(*AppError); ok {

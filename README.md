@@ -1,87 +1,73 @@
 # VREC - 语音识别服务
 
-语音识别（ASR）后端服务，支持音频上传、转写、字幕生成、会议纪要。
+VREC 提供录音转写、字幕和会议纪要。服务使用 Gin、SQLite 和 S3，通过 FFmpeg API 读取音频元数据，并调用阿里云 Qwen 转写。
 
-## 技术栈
+## 配置
 
-- **Web 框架**: Gin
-- **数据库**: PostgreSQL + pgx/v5
-- **对象存储**: AWS S3 SDK v2 (支持 MinIO 等兼容存储)
-- **音频处理**: FFmpeg + FFprobe
-- **日志**: Uber zap + lumberjack (日志切割)
-- **配置**: TOML (pelletier/go-toml/v2)
-- **ASR**: 阿里云 FunAudio ASR (REST API, 轮询模式)
-- **LLM**: 支持会议纪要生成
+将 [配置示例](config.toml.example) 复制为 `config.toml`，填写 S3 地址、凭据和 ASR 密钥。若使用会议纪要，填写 `[llm]` 并启用。
 
-## 目录结构
+## 运行
 
-```
-vrec/
-├── cmd/
-│   ├── main.go              # 服务端入口
-│   └── local/               # 本地批量处理工具
-├── internal/
-│   ├── config/              # 配置加载
-│   ├── handler/             # HTTP 请求处理
-│   │   └── order.go        # 订单/转写/字幕/会议纪要
-│   ├── middleware/          # 中间件 (日志)
-│   ├── model/              # 数据模型
-│   ├── repository/         # 数据库访问
-│   ├── service/            # 业务逻辑
-│   │   ├── asr.go         # ASR 服务
-│   │   ├── asr_worker.go  # ASR 轮询 worker
-│   │   ├── s3.go          # S3 服务
-│   │   ├── audio.go       # 音频解析
-│   │   ├── subtitle.go    # 字幕生成
-│   │   ├── meeting_note.go # 会议纪要生成
-│   │   └── llm.go         # LLM 服务
-│   └── pkg/
-│       ├── errors/         # 统一错误码
-│       ├── logger/         # 日志初始化
-│       └── response/       # 统一响应格式
-├── schema.sql              # 数据库表结构
-├── config.toml.example     # 配置示例
-└── README.md
+构建需要启用 CGO、安装 C 编译器、pkg-config 和 FFmpeg 开发库（FFmpeg 5.1 或更新版本）。以 Debian / Ubuntu 为例：
+
+```sh
+sudo apt install build-essential pkg-config libavformat-dev libavcodec-dev libavutil-dev
 ```
 
-## 配置说明
+音频探测直接链接 FFmpeg 动态库。服务、批处理和容器均无需安装 `ffmpeg` 或 `ffprobe` 命令。启用 `[llm].enabled` 后，本地批处理会生成会议纪要。可用 `[llm].meeting_summary_prompt` 覆盖[内置提示词](internal/service/meeting_summary_prompt.txt)。
 
-```toml
-[server]
-port = "8080"
-
-[database]
-host = "localhost"
-port = "5432"
-username = "postgres"
-password = "postgres"
-name = "vrec"
-
-[s3]
-endpoint = "s3.amazonaws.com"
-access_key = ""
-secret_key = ""
-bucket = "vrec"
-region = "us-east-1"
-url_expire_days = 3
-
-[asr]
-api_key = ""                    # 阿里云 FunAudio ASR API Key
-model = "fun-asr"
-
-[llm]
-enabled = false
-api_url = ""                    # LLM API 地址（OpenAI compatible）
-api_key = ""
-model = "gpt-3.5-turbo"
-
-[logger]
-level = "info"
-format = "json"
-path = "app.log"
+```sh
+go run ./cmd/local -config config.toml -workers 1 -path "录音.m4a"
 ```
+
+默认输出到 `./output`，包括原始转写 JSON（`_raw.txt`）、带时间戳的文本和 Markdown 纪要。Qwen 默认识别第一条音轨，会议纪要使用接口实际返回的说话人标识。
+
+HTTP 服务首次启动会创建并初始化 SQLite 数据库，默认路径为当前工作目录下的 `vrec.db`，可通过 `[database].path` 更改。若已有 PostgreSQL 数据，需要单独迁移。
+
+```sh
+go run ./cmd -path config.toml
+```
+
+ASR 端点、任务查询和请求示例见 [ASR 文件转写文档](docs/asr-api.md)。已有任务应在原端点完成查询后再切换配置。
+
+### Web 界面与账号
+
+浏览器打开 `http://localhost:8080/`。登录后可上传录音并取得订单号，查看或取消进行中的任务，以及下载转写、字幕和会议纪要。取消任务前会弹出确认框。登录表单的眼睛图标用于查看当前输入的密码。订单和产物只对提交它们的账号可见；升级前创建的无归属订单仍在数据库中，但不会显示在个人工作台。
+
+账号通过服务器本地工具管理。工具和服务读取同一份配置及 SQLite 数据库。终端交互会隐藏密码，支持从标准输入读取单行密码进行自动化。
+
+```sh
+go run ./cmd/accounts -config config.toml create alice
+go run ./cmd/accounts -config config.toml reset-password alice
+```
+
+用户名区分大小写，密码需要 12–72 字节。重置密码会注销该账号的所有会话，重新登录后仍可访问原有订单。网页没有注册或重置入口，业务 API 也需要登录会话。通过 HTTPS 反向代理访问时，将 `[server].secure_cookie` 设为 `true`。
+
+### Docker Compose（Debian 13）
+
+镜像 `vrec:debian13` 包含 Web 前端、Go 后端和账号管理工具。在仓库根目录执行：
+
+```sh
+docker compose up -d --build
+docker compose logs -f vrec
+```
+
+默认访问 `http://127.0.0.1:18081/`。Compose 使用 Linux 宿主机网络，支持通过 `VREC_BIND` 和 `VREC_PORT` 指定监听地址及端口。配置默认从 `./config.toml` 只读挂载，可通过 `VREC_CONFIG` 指定。SQLite 默认写入 `vrec-data` 数据卷，可通过 `VREC_DATA_VOLUME` 指定卷名。容器以 UID/GID 10001 运行，配置文件需对该用户可读。
+
+如果已用 `./scripts/restart.sh` 启动实例，先执行 `docker stop vrec-server`，再用 Compose 启动以复用原端口和数据卷。若构建需要切换 Debian 软件源，可设置 `DEBIAN_MIRROR=mirrors.ustc.edu.cn`。
+
+```sh
+docker compose exec vrec vrec-accounts -config /config/config.toml create alice
+docker compose exec vrec vrec-accounts -config /config/config.toml reset-password alice
+```
+
+### 日志
+
+服务、批处理和账号工具使用 Zap。通过 `[logger].level` 设置级别，`format` 可选 `json` 或 `console`。日志输出到 stderr。设置 `path` 后，Lumberjack 同时写入并轮转文件，由 `max_size`（MB）、`max_backups`、`max_age`（天）和 `compress` 控制保留策略。并行运行的进程各用自己的日志文件路径。
 
 ## API 接口
+
+`POST /auth/login` 接收包含 `username`、`password` 的 JSON，成功时设置会话 Cookie 并返回 204。`GET /auth/session` 返回当前用户，`POST /auth/logout` 注销会话。以下业务接口需要该 Cookie，`GET /health` 可直接访问。
 
 ### POST /orders - 远程 URL 创建订单
 
@@ -102,7 +88,7 @@ path = "app.log"
   "msg": "success",
   "data": {
     "order_no": "550e8400-e29b-41d4-a716-446655440000",
-    "status": "processing",
+    "status": "pending",
     "audio_duration": 120
   }
 }
@@ -149,31 +135,9 @@ callback_url: ""
 
 ### GET /health - 健康检查
 
-## 业务流程
+## 转写流程
 
-### 音频转写流程
-
-```
-1. 上传音频 (流式/远程URL)
-         │
-         ▼
-2. 解析音频元数据 (FFprobe)，校验大小和时长限制
-         │
-         ▼
-3. 上传音频到 S3，生成预签名 URL
-         │
-         ▼
-4. 提交 ASR 任务到阿里云 FunAudio
-         │
-         ▼
-5. 后台 Worker 每分钟轮询任务状态
-         │
-         ▼
-6. 任务完成后下载结果、上传到 S3、保存到数据库
-         │
-         ▼
-7. 如果有回调地址，推送结构化结果
-```
+上传并保存到 S3 后立即返回订单号，订单初始状态为 `pending`。后台提交 Qwen 后转为 `processing`，识别结束进入 `success` 或 `failed`，用户也可取消未完成任务。服务启动时会恢复已上传的排队订单，并按已保存的任务 ID 继续查询进行中的订单。结果与成功状态在同一个数据库事务中写入。若服务在 Qwen 接受请求、任务 ID 尚未写入 SQLite 的瞬间中断，恢复时可能重新提交。
 
 ## 音频限制
 
