@@ -28,7 +28,9 @@ HTTP 服务首次启动会创建并初始化 SQLite 数据库，默认路径为�
 go run ./cmd -path config.toml
 ```
 
-ASR 端点、任务查询和请求示例见 [ASR 文件转写文档](docs/asr-api.md)。已有任务应在原端点完成查询后再切换配置。
+本地开发可在仓库根目录运行 `npm start` 或 `./scripts/restart.sh`。脚本编译并重启 Go 服务，Web 前端随 Go 二进制一同启动。默认地址为 `http://127.0.0.1:18081/`，日志见 `bin/vrec-dev.log`。可通过 `VREC_CONFIG`、`VREC_BIND` 和 `VREC_PORT` 覆盖配置文件、监听地址及端口。与 Docker 实例并行运行时，为本地实例指定一个空闲端口，例如 `VREC_PORT=18082 npm start`。
+
+ASR 端点和模型见配置示例的 `[asr]`，密钥需与端点地域匹配。已有任务应在原端点完成查询后再切换配置。请求格式见 [阿里云 Qwen 转写文档](https://www.alibabacloud.com/help/en/model-studio/qwen-audio-asr-filetrans-http-api)。
 
 ### Web 界面与账号
 
@@ -45,16 +47,14 @@ go run ./cmd/accounts -config config.toml reset-password alice
 
 ### Docker Compose（Debian 13）
 
-镜像 `vrec:debian13` 包含 Web 前端、Go 后端和账号管理工具。在仓库根目录执行：
+Compose 使用本地已有的 `vrec:debian13` 镜像，其中包含 Web 前端、Go 后端和账号管理工具。
 
 ```sh
-docker compose up -d --build
+docker compose up -d
 docker compose logs -f vrec
 ```
 
 默认访问 `http://127.0.0.1:18081/`。Compose 使用 Linux 宿主机网络，支持通过 `VREC_BIND` 和 `VREC_PORT` 指定监听地址及端口。配置默认从 `./config.toml` 只读挂载，可通过 `VREC_CONFIG` 指定。SQLite 默认写入 `vrec-data` 数据卷，可通过 `VREC_DATA_VOLUME` 指定卷名。容器以 UID/GID 10001 运行，配置文件需对该用户可读。
-
-如果已用 `./scripts/restart.sh` 启动实例，先执行 `docker stop vrec-server`，再用 Compose 启动以复用原端口和数据卷。若构建需要切换 Debian 软件源，可设置 `DEBIAN_MIRROR=mirrors.ustc.edu.cn`。
 
 ```sh
 docker compose exec vrec vrec-accounts -config /config/config.toml create alice

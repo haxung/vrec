@@ -3,101 +3,77 @@ set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
-usage() {
-    printf 'Usage: %s [--build]\n' "$0"
-}
-
-build=false
-case "${1:-}" in
-    "") ;;
-    --build) build=true; shift ;;
-    -h|--help) usage; exit 0 ;;
-    *) usage >&2; exit 2 ;;
-esac
+if [[ ${1:-} == -h || ${1:-} == --help ]]; then
+    printf 'Usage: %s\nEnvironment: VREC_CONFIG, VREC_BIND, VREC_PORT\n' "$0"
+    exit 0
+fi
 if (( $# > 0 )); then
-    usage >&2
+    printf 'Usage: %s\n' "$0" >&2
     exit 2
 fi
 
-name=vrec-server
-image=vrec:debian13
-volume=vrec-data
+config=$(realpath -- "${VREC_CONFIG:-config.toml}")
 bind=${VREC_BIND:-127.0.0.1}
 port=${VREC_PORT:-18081}
-config=$(realpath -- "${VREC_CONFIG:-config.toml}")
-network=${VREC_NETWORK:-host}
-run_network=()
-server_args=(-path /config/config.toml)
-case "$network" in
-    host)
-        run_network=(--network host)
-        server_args+=(-listen "$bind:$port")
-        ;;
-    bridge)
-        container_port=$(python3 - "$config" <<'PY'
-import sys
-import tomllib
-
-with open(sys.argv[1], "rb") as file:
-    port = int(tomllib.load(file).get("server", {}).get("port", "8080"))
-if not 1 <= port <= 65535:
-    sys.exit("Invalid [server].port")
-print(port)
-PY
-        )
-        run_network=(--publish "$bind:$port:$container_port")
-        ;;
-    *) printf 'VREC_NETWORK must be host or bridge.\n' >&2; exit 2 ;;
-esac
-
 if [[ ! $port =~ ^[0-9]{1,5}$ ]] || (( 10#$port < 1 || 10#$port > 65535 )); then
     printf 'Invalid VREC_PORT: %s\n' "$port" >&2
     exit 2
 fi
+port=$((10#$port))
+probe_host=$bind
+case "$bind" in
+    0.0.0.0) probe_host=127.0.0.1 ;;
+    '[::]') probe_host='[::1]' ;;
+esac
+url=http://$probe_host:$port
 
+test -f "$config"
 mkdir -p bin
+binary="$PWD/bin/vrec-dev"
+pid_file="$binary.pid"
+log_file="$binary.log"
 exec 9>bin/vrec-restart.lock
 flock -n 9 || { printf 'A VREC restart is already in progress.\n' >&2; exit 1; }
 
-if ! docker info --format '{{.ServerVersion}}' >/dev/null; then
+is_vrec() {
+    [[ $1 =~ ^[1-9][0-9]*$ ]] && [[ $(readlink "/proc/$1/exe" 2>/dev/null) == "$binary" ]]
+}
+
+probe_address=${probe_host#\[}
+probe_address=${probe_address%\]}
+old_pid=
+if [[ -f $pid_file ]]; then
+    read -r old_pid < "$pid_file" || true
+fi
+if ! is_vrec "$old_pid" && (exec 3<>"/dev/tcp/$probe_address/$port") 2>/dev/null; then
+    printf 'Port %s is already in use. Set VREC_PORT to a free port.\n' "$port" >&2
     exit 1
 fi
 
-owner=$(docker container inspect --format '{{index .Config.Labels "vrec.managed-by"}}' "$name" 2>/dev/null || true)
-if [[ $owner != restart-script ]] && docker container inspect "$name" >/dev/null 2>&1; then
-    printf 'Container %s is not managed by this script.\n' "$name" >&2
-    exit 1
-fi
+staged=$(mktemp "$binary.new.XXXXXX")
+trap 'rm -f -- "$staged"' EXIT
+go build -o "$staged" ./cmd
 
-if "$build" || ! docker image inspect "$image" >/dev/null 2>&1; then
-    args=(build -t "$image")
-    if [[ -n ${VREC_BUILD_NETWORK:-} ]]; then
-        args+=(--network "$VREC_BUILD_NETWORK")
+if is_vrec "$old_pid"; then
+    kill -TERM "$old_pid"
+    for ((attempt=0; attempt<15; attempt++)); do
+        if ! is_vrec "$old_pid"; then break; fi
+        sleep 1
+    done
+    if is_vrec "$old_pid"; then
+        printf 'VREC did not stop within 15 seconds.\n' >&2
+        exit 1
     fi
-    if [[ -n ${DEBIAN_MIRROR:-} ]]; then
-        args+=(--build-arg "DEBIAN_MIRROR=$DEBIAN_MIRROR")
-    fi
-    docker "${args[@]}" .
 fi
 
-if [[ $owner == restart-script ]]; then
-    docker stop "$name" >/dev/null
-fi
+mv -- "$staged" "$binary"
+nohup "$binary" -path "$config" -listen "$bind:$port" </dev/null >>"$log_file" 2>&1 9>&- &
+pid=$!
+printf '%s\n' "$pid" > "$pid_file"
 
-docker run --rm --detach --name "$name" --label vrec.managed-by=restart-script \
-    "${run_network[@]}" \
-    --mount "type=bind,src=$config,dst=/config/config.toml,readonly" \
-    --mount "type=volume,src=$volume,dst=/data" \
-    "$image" "${server_args[@]}" >/dev/null
-
-probe_host=$bind
-if [[ $bind == 0.0.0.0 ]]; then
-    probe_host=127.0.0.1
-fi
-url=http://$probe_host:$port
 for ((attempt=0; attempt<45; attempt++)); do
-    if ! docker container inspect --format '{{.State.Running}}' "$name" 2>/dev/null | grep -qx true; then
-        printf '%s exited during startup.\n' "$name" >&2
+    if ! kill -0 "$pid" 2>/dev/null; then
+        printf 'VREC exited during startup. Check %s.\n' "$log_file" >&2
         exit 1
     fi
     if health=$(curl --noproxy '*' -fsS --max-time 1 "$url/health" 2>/dev/null) &&
@@ -110,5 +86,6 @@ for ((attempt=0; attempt<45; attempt++)); do
     sleep 1
 done
 
-printf 'VREC did not become ready. Check docker logs %s.\n' "$name" >&2
+if is_vrec "$pid"; then kill -TERM "$pid"; fi
+printf 'VREC did not become ready. Check %s.\n' "$log_file" >&2
 exit 1

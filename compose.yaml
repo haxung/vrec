@@ -1,11 +1,7 @@
 services:
   vrec:
     image: vrec:debian13
-    build:
-      context: .
-      network: "${VREC_BUILD_NETWORK:-host}"
-      args:
-        DEBIAN_MIRROR: "${DEBIAN_MIRROR:-deb.debian.org}"
+    pull_policy: never
     network_mode: host
     command: ["-path", "/config/config.toml", "-listen", "${VREC_BIND:-127.0.0.1}:${VREC_PORT:-18081}"]
     restart: unless-stopped
