@@ -131,19 +131,7 @@ func (w *ASRWorker) handleSuccess(ctx context.Context, order *model.Order, resul
 		return
 	}
 
-	s3Key := w.s3Service.GenerateKeyWithFilename("transcription", "transcription.json")
-	_, err = w.s3Service.Upload(ctx, s3Key, bytes.NewReader([]byte(resultText)), int64(len(resultText)), "application/json")
-	if err != nil {
-		if len(resultText) >= 1<<20 {
-			w.logger.Error("failed to upload large transcription", zap.String("order_no", order.OrderNo.String()),
-				zap.Int("size", len(resultText)), zap.Error(err))
-			return
-		}
-		w.logger.Warn("failed to upload transcription, saving in SQLite", zap.String("order_no", order.OrderNo.String()), zap.Error(err))
-		s3Key = ""
-	}
-
-	completed, err := w.orderService.CompleteOrder(ctx, order.OrderNo, s3Key, resultText)
+	completed, err := w.orderService.CompleteOrder(ctx, order.OrderNo, "", resultText)
 	if err != nil {
 		w.logger.Error("failed to complete order", zap.String("order_no", order.OrderNo.String()), zap.Error(err))
 		return
@@ -153,12 +141,11 @@ func (w *ASRWorker) handleSuccess(ctx context.Context, order *model.Order, resul
 	}
 
 	if order.CallbackURL != "" {
-		w.deliverCallback(ctx, order, s3Key, resultText)
+		w.deliverCallback(ctx, order, resultText)
 	}
 
 	w.logger.Info("asr task succeeded",
 		zap.String("order_no", order.OrderNo.String()),
-		zap.String("s3_key", s3Key),
 	)
 }
 
@@ -189,15 +176,7 @@ func (w *ASRWorker) downloadTranscription(ctx context.Context, url string) (stri
 	return string(body), nil
 }
 
-func (w *ASRWorker) deliverCallback(ctx context.Context, order *model.Order, s3Key string, resultText string) {
-	content := resultText
-	if content == "" && s3Key != "" {
-		presignedURL, err := w.s3Service.GeneratePresignedURLByS3Key(ctx, s3Key)
-		if err == nil && presignedURL != "" {
-			content, _ = w.downloadTranscription(ctx, presignedURL)
-		}
-	}
-
+func (w *ASRWorker) deliverCallback(ctx context.Context, order *model.Order, content string) {
 	var asrResult model.TranscriptionResponse
 	if err := json.Unmarshal([]byte(content), &asrResult); err != nil {
 		callbackPayload := map[string]interface{}{

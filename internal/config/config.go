@@ -29,8 +29,11 @@ type ServerConfig struct {
 	SecureCookie bool   `toml:"secure_cookie"`
 }
 
+const DefaultResultCompressionThresholdBytes = 256 * 1024
+
 type DBConfig struct {
-	Path string `toml:"path"`
+	Path                            string `toml:"path"`
+	ResultCompressionThresholdBytes int    `toml:"result_compression_threshold_bytes"`
 }
 
 type S3Config struct {
@@ -90,6 +93,9 @@ func Load(path string) (*Config, error) {
 		cfg.S3.UploadEndpoint = "https://" + endpoint.Host
 	}
 
+	if cfg.DB.ResultCompressionThresholdBytes < -1 {
+		return nil, fmt.Errorf("database.result_compression_threshold_bytes must be -1 or nonnegative")
+	}
 	setDefaults(&cfg)
 	return &cfg, nil
 }
@@ -100,6 +106,9 @@ func setDefaults(cfg *Config) {
 	}
 	if cfg.DB.Path == "" {
 		cfg.DB.Path = "vrec.db"
+	}
+	if cfg.DB.ResultCompressionThresholdBytes == 0 {
+		cfg.DB.ResultCompressionThresholdBytes = DefaultResultCompressionThresholdBytes
 	}
 	if cfg.S3.Bucket == "" {
 		cfg.S3.Bucket = "vrec"

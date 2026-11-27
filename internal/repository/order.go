@@ -10,11 +10,12 @@ import (
 )
 
 type OrderRepository struct {
-	db *sql.DB
+	db                   *sql.DB
+	compressionThreshold int
 }
 
-func NewOrderRepository(db *sql.DB) *OrderRepository {
-	return &OrderRepository{db: db}
+func NewOrderRepository(db *sql.DB, compressionThresholdBytes ...int) *OrderRepository {
+	return &OrderRepository{db: db, compressionThreshold: resultCompressionThreshold(compressionThresholdBytes)}
 }
 
 func (r *OrderRepository) Create(ctx context.Context, order *model.Order) error {
@@ -145,6 +146,11 @@ func (r *OrderRepository) MarkProcessing(ctx context.Context, orderNo uuid.UUID,
 }
 
 func (r *OrderRepository) CompleteOrder(ctx context.Context, orderNo uuid.UUID, s3Key, text string) (bool, error) {
+	body, err := encodeResultBody(text, r.compressionThreshold)
+	if err != nil {
+		return false, err
+	}
+
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -160,7 +166,7 @@ func (r *OrderRepository) CompleteOrder(ctx context.Context, orderNo uuid.UUID, 
 		return false, err
 	}
 	// Older versions could save a result before committing the order status.
-	result, err = tx.ExecContext(ctx, "UPDATE transcription_results SET result_s3_key = ?, result_text = ? WHERE order_no = ?", s3Key, text, orderNo)
+	result, err = tx.ExecContext(ctx, "UPDATE transcription_results SET result_s3_key = ?, result_text = ? WHERE order_no = ?", s3Key, body, orderNo)
 	if err != nil {
 		return false, err
 	}
@@ -169,7 +175,7 @@ func (r *OrderRepository) CompleteOrder(ctx context.Context, orderNo uuid.UUID, 
 		return false, err
 	}
 	if count == 0 {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO transcription_results(order_no, result_s3_key, result_text, subtitle_s3_key) VALUES (?, ?, ?, '')", orderNo, s3Key, text); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO transcription_results(order_no, result_s3_key, result_text, subtitle_s3_key) VALUES (?, ?, ?, '')", orderNo, s3Key, body); err != nil {
 			return false, err
 		}
 	}

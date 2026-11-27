@@ -54,27 +54,14 @@ func (s *SubtitleService) GenerateSubtitle(ctx context.Context, orderNo uuid.UUI
 		return nil, err
 	}
 
-	subtitleS3Key := s.s3Service.GenerateKeyWithFilename("subtitle", "subtitle.srt")
-	_, err = s.s3Service.Upload(ctx, subtitleS3Key, strings.NewReader(srtContent), int64(len(srtContent)), "application/x-subrip")
-	if err != nil {
-		s.logger.Warn("failed to upload subtitle to s3",
-			zap.String("order_no", orderNo.String()),
-			zap.Error(err),
-		)
-		subtitleS3Key = ""
-	}
-
-	err = s.resultRepo.UpdateSubtitle(ctx, orderNo, subtitleS3Key, srtContent)
-	if err != nil {
+	if err := s.resultRepo.UpdateSubtitle(ctx, orderNo, "", srtContent); err != nil {
 		return nil, fmt.Errorf("update subtitle failed: %w", err)
 	}
 
-	result.SubtitleS3Key = subtitleS3Key
 	result.SubtitleText = &srtContent
 
 	s.logger.Info("subtitle generated",
 		zap.String("order_no", orderNo.String()),
-		zap.String("subtitle_s3_key", subtitleS3Key),
 	)
 
 	return result, nil

@@ -34,6 +34,12 @@ go run ./cmd -path config.toml
 
 ASR 端点和模型见配置示例的 `[asr]`，密钥需与端点地域匹配。已有任务应在原端点完成查询后再切换配置。请求格式见 [阿里云 Qwen 转写文档](https://www.alibabacloud.com/help/en/model-studio/qwen-audio-asr-filetrans-http-api)。
 
+### 结果存储
+
+HTTP 服务将原始音频上传到 S3，转写 JSON、SRT 字幕和 Markdown 会议纪要写入 SQLite。正文超过 `[database].result_compression_threshold_bytes` 时使用 gzip 压缩，默认阈值为 256 KiB（262144 字节）。设为 `0` 使用默认值，设为 `-1` 禁用新写入的压缩。服务读取时自动识别 gzip，已有原文和压缩记录均可读取。
+
+`result_s3_key`、`subtitle_s3_key` 和 `summary_s3_key` 已弃用。SQLite 缺少历史正文时，服务仍通过这些键从 S3 回读。下一版移除这些列及回读逻辑前，需将仅存于 S3 的历史正文回填到 SQLite。
+
 ### Web 界面与账号
 
 直接运行 Go 服务时，浏览器打开 `http://localhost:8080/`。用 `npm start` 启动时，打开 `http://127.0.0.1:18081/`。
@@ -152,7 +158,7 @@ callback_url: ""
 
 ### DELETE /orders/:order_no/record - 删除转写记录
 
-订单所有者可以删除已完成、失败、已取消或已过期的记录。成功返回 204。删除写入 `deleted_at`，从用户列表、搜索和详情中隐藏该订单。数据库保留订单、关联结果和对象键，S3 文件可独立清理。
+订单所有者可以删除已完成、失败、已取消或已过期的记录。成功返回 204。删除写入 `deleted_at`，从用户列表、搜索和详情中隐藏该订单。数据库保留订单、关联结果和对象键。
 
 ### GET /results/:order_no - 转写结果
 

@@ -57,9 +57,9 @@ func main() {
 	}
 	defer db.Close()
 
-	orderRepo := repository.NewOrderRepository(db)
-	resultRepo := repository.NewTranscriptionResultRepository(db)
-	summaryRepo := repository.NewMeetingSummaryRepository(db)
+	orderRepo := repository.NewOrderRepository(db, cfg.DB.ResultCompressionThresholdBytes)
+	resultRepo := repository.NewTranscriptionResultRepository(db, cfg.DB.ResultCompressionThresholdBytes)
+	summaryRepo := repository.NewMeetingSummaryRepository(db, cfg.DB.ResultCompressionThresholdBytes)
 
 	s3Service := service.NewS3Service(cfg, zapLog)
 	asrService := service.NewASRService(&cfg.ASR, zapLog)

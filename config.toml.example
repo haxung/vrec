@@ -4,6 +4,8 @@ secure_cookie = false # HTTPS 反向代理部署时设为 true
 
 [database]
 path = "vrec.db"
+# gzip 压缩阈值（字节）。0 使用默认值，-1 禁用新写入的压缩。
+result_compression_threshold_bytes = 262144
 
 [s3]
 endpoint = "https://s3.amazonaws.com"

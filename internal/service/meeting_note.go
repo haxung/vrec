@@ -110,20 +110,9 @@ func (s *MeetingNoteService) GenerateMeetingNote(ctx context.Context, orderNo uu
 		return nil, fmt.Errorf("generate meeting summary failed: %w", err)
 	}
 
-	summaryS3Key := s.s3Service.GenerateKeyWithFilename("meeting_summary", "meeting_summary.md")
-	_, err = s.s3Service.Upload(ctx, summaryS3Key, strings.NewReader(summaryText), int64(len(summaryText)), "text/markdown")
-	if err != nil {
-		s.logger.Warn("failed to upload meeting summary to s3",
-			zap.String("order_no", orderNo.String()),
-			zap.Error(err),
-		)
-		summaryS3Key = ""
-	}
-
 	summary := &model.MeetingSummary{
-		OrderNo:      orderNo,
-		SummaryS3Key: summaryS3Key,
-		SummaryText:  summaryText,
+		OrderNo:     orderNo,
+		SummaryText: summaryText,
 	}
 
 	if err := s.summaryRepo.Create(ctx, summary); err != nil {

@@ -55,10 +55,12 @@ type Order struct {
 }
 
 type TranscriptionResult struct {
-	ID            int64     `json:"id"`
-	OrderNo       uuid.UUID `json:"order_no"`
-	ResultS3Key   string    `json:"result_s3_key,omitempty"`
-	ResultText    string    `json:"result_text"`
+	ID      int64     `json:"id"`
+	OrderNo uuid.UUID `json:"order_no"`
+	// Deprecated: Legacy S3 reads only.
+	ResultS3Key string `json:"result_s3_key,omitempty"`
+	ResultText  string `json:"result_text"`
+	// Deprecated: Legacy S3 reads only.
 	SubtitleS3Key string    `json:"subtitle_s3_key,omitempty"`
 	SubtitleText  *string   `json:"-"`
 	CreatedAt     time.Time `json:"created_at"`
@@ -103,8 +105,9 @@ type Word struct {
 }
 
 type MeetingSummary struct {
-	ID           int64     `json:"id"`
-	OrderNo      uuid.UUID `json:"order_no"`
+	ID      int64     `json:"id"`
+	OrderNo uuid.UUID `json:"order_no"`
+	// Deprecated: Legacy S3 reads only.
 	SummaryS3Key string    `json:"summary_s3_key,omitempty"`
 	SummaryText  string    `json:"summary_text"`
 	CreatedAt    time.Time `json:"created_at"`

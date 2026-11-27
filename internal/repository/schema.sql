@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS orders (
     updated_at      TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
 );
 
+-- Result S3 keys are deprecated and retained for legacy reads.
 CREATE TABLE IF NOT EXISTS transcription_results (
     id              INTEGER PRIMARY KEY,
     order_no        TEXT NOT NULL REFERENCES orders(order_no),
