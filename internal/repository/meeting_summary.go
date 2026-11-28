@@ -23,21 +23,21 @@ func (r *MeetingSummaryRepository) Create(ctx context.Context, summary *model.Me
 		return err
 	}
 	query := `
-		INSERT INTO meeting_summaries (order_no, summary_s3_key, summary_text)
-		VALUES (?, ?, ?)
+		INSERT INTO meeting_summaries (order_no, summary_text)
+		VALUES (?, ?)
 		RETURNING id, created_at`
-	return r.db.QueryRowContext(ctx, query, summary.OrderNo, summary.SummaryS3Key, body).
+	return r.db.QueryRowContext(ctx, query, summary.OrderNo, body).
 		Scan(&summary.ID, &summary.CreatedAt)
 }
 
 func (r *MeetingSummaryRepository) GetByOrderNo(ctx context.Context, orderNo uuid.UUID) (*model.MeetingSummary, error) {
 	query := `
-		SELECT id, order_no, COALESCE(summary_s3_key, ''), COALESCE(summary_text, ''), created_at
+		SELECT id, order_no, COALESCE(summary_text, ''), created_at
 		FROM meeting_summaries WHERE order_no = ?`
 	summary := &model.MeetingSummary{}
 	var body []byte
 	err := r.db.QueryRowContext(ctx, query, orderNo).
-		Scan(&summary.ID, &summary.OrderNo, &summary.SummaryS3Key, &body, &summary.CreatedAt)
+		Scan(&summary.ID, &summary.OrderNo, &body, &summary.CreatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

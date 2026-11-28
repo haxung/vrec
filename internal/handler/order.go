@@ -161,12 +161,6 @@ func (h *OrderHandler) GetResult(c *gin.Context) {
 	}
 
 	resultText := result.ResultText
-	if resultText == "" && result.ResultS3Key != "" {
-		data, err := h.s3Service.Download(c.Request.Context(), result.ResultS3Key)
-		if err == nil && len(data) > 0 {
-			resultText = string(data)
-		}
-	}
 
 	var asrResult model.TranscriptionResponse
 	if err := json.Unmarshal([]byte(resultText), &asrResult); err != nil {

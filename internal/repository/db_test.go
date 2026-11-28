@@ -116,13 +116,13 @@ func TestRecoverableOrdersAndAtomicCompletion(t *testing.T) {
 	if len(available) != 2 {
 		t.Fatalf("expected queued and running orders after reopen, got %d", len(available))
 	}
-	if changed, err := repo.CompleteOrder(ctx, canceled.OrderNo, "", "ignored"); err != nil || changed {
+	if changed, err := repo.CompleteOrder(ctx, canceled.OrderNo, "ignored"); err != nil || changed {
 		t.Fatalf("complete canceled order: changed=%v err=%v", changed, err)
 	}
-	if changed, err := repo.CompleteOrder(ctx, running.OrderNo, "", "result"); err != nil || !changed {
+	if changed, err := repo.CompleteOrder(ctx, running.OrderNo, "result"); err != nil || !changed {
 		t.Fatalf("complete running order: changed=%v err=%v", changed, err)
 	}
-	if changed, err := repo.CompleteOrder(ctx, running.OrderNo, "", "duplicate"); err != nil || changed {
+	if changed, err := repo.CompleteOrder(ctx, running.OrderNo, "duplicate"); err != nil || changed {
 		t.Fatalf("complete twice: changed=%v err=%v", changed, err)
 	}
 	result, err := NewTranscriptionResultRepository(db).GetByOrderNo(ctx, running.OrderNo)
@@ -132,5 +132,60 @@ func TestRecoverableOrdersAndAtomicCompletion(t *testing.T) {
 	order, err := repo.GetByOrderNo(ctx, running.OrderNo)
 	if err != nil || order == nil || order.Status != model.OrderStatusSuccess {
 		t.Fatalf("order not completed: %v %v", order, err)
+	}
+}
+
+func TestDropResultObjectKeysPreservesBodies(t *testing.T) {
+	ctx := t.Context()
+	db, err := NewDB(&config.DBConfig{Path: filepath.Join(t.TempDir(), "results.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	for _, statement := range []string{
+		"ALTER TABLE transcription_results ADD COLUMN result_s3_key TEXT",
+		"ALTER TABLE transcription_results ADD COLUMN subtitle_s3_key TEXT",
+		"ALTER TABLE meeting_summaries ADD COLUMN summary_s3_key TEXT",
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	order := &model.Order{OrderNo: uuid.New(), Status: model.OrderStatusPending, S3Key: "audio/example.wav"}
+	if err := NewOrderRepository(db).Create(ctx, order); err != nil {
+		t.Fatal(err)
+	}
+	results := NewTranscriptionResultRepository(db, 1)
+	summaries := NewMeetingSummaryRepository(db, 1)
+	if err := results.Create(ctx, &model.TranscriptionResult{OrderNo: order.OrderNo, ResultText: "sample transcript"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := results.UpdateSubtitle(ctx, order.OrderNo, "sample subtitle"); err != nil {
+		t.Fatal(err)
+	}
+	if err := summaries.Create(ctx, &model.MeetingSummary{OrderNo: order.OrderNo, SummaryText: "sample summary"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := initializeSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	var columns int
+	if err := db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM pragma_table_info('transcription_results') WHERE name IN ('result_s3_key', 'subtitle_s3_key')) +
+		(SELECT count(*) FROM pragma_table_info('meeting_summaries') WHERE name = 'summary_s3_key')`).Scan(&columns); err != nil || columns != 0 {
+		t.Fatalf("legacy columns still present: %d, %v", columns, err)
+	}
+	result, err := results.GetByOrderNo(ctx, order.OrderNo)
+	if err != nil || result == nil || result.ResultText != "sample transcript" || result.SubtitleText == nil || *result.SubtitleText != "sample subtitle" {
+		t.Fatalf("transcription or subtitle lost: %v", err)
+	}
+	summary, err := summaries.GetByOrderNo(ctx, order.OrderNo)
+	if err != nil || summary == nil || summary.SummaryText != "sample summary" {
+		t.Fatalf("summary lost: %v", err)
+	}
+	stored, err := NewOrderRepository(db).GetByOrderNo(ctx, order.OrderNo)
+	if err != nil || stored == nil || stored.S3Key != order.S3Key {
+		t.Fatalf("audio reference lost: %v", err)
 	}
 }

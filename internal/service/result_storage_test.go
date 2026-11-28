@@ -49,13 +49,13 @@ func TestLargeTranscriptionAndSubtitleWithoutS3(t *testing.T) {
 
 	results := repository.NewTranscriptionResultRepository(db)
 	result, err := results.GetByOrderNo(ctx, order.OrderNo)
-	if err != nil || result == nil || result.ResultS3Key != "" || result.ResultText != body {
+	if err != nil || result == nil || result.ResultText != body {
 		t.Fatalf("transcription was not saved in SQLite: %v", err)
 	}
 
-	subtitles := NewSubtitleService(nil, results, log)
+	subtitles := NewSubtitleService(results, log)
 	result, err = subtitles.GenerateSubtitle(ctx, order.OrderNo)
-	if err != nil || result == nil || result.SubtitleS3Key != "" {
+	if err != nil || result == nil {
 		t.Fatalf("generate subtitle: %v", err)
 	}
 	got, err := subtitles.GetSubtitleContent(ctx, order.OrderNo)

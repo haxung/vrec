@@ -67,8 +67,8 @@ func main() {
 	audioService := service.NewAudioService(zapLog)
 	orderService := service.NewOrderService(orderRepo, asrService, zapLog)
 	resultService := service.NewTranscriptionResultService(resultRepo)
-	subtitleService := service.NewSubtitleService(s3Service, resultRepo, zapLog)
-	meetingNoteService := service.NewMeetingNoteService(llmService, s3Service, summaryRepo, resultRepo, zapLog)
+	subtitleService := service.NewSubtitleService(resultRepo, zapLog)
+	meetingNoteService := service.NewMeetingNoteService(llmService, summaryRepo, resultRepo, zapLog)
 
 	asrWorker := service.NewASRWorker(orderService, asrService, s3Service, zapLog)
 	workerContext, stopWorker := context.WithCancel(context.Background())

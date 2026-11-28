@@ -41,7 +41,7 @@ func TestResultCompressionStorage(t *testing.T) {
 		if changed, err := orders.MarkProcessing(ctx, order.OrderNo, "test-task"); err != nil || !changed {
 			t.Fatalf("mark processing: changed=%v err=%v", changed, err)
 		}
-		if changed, err := orders.CompleteOrder(ctx, order.OrderNo, "", body); err != nil || !changed {
+		if changed, err := orders.CompleteOrder(ctx, order.OrderNo, body); err != nil || !changed {
 			t.Fatalf("complete order: changed=%v err=%v", changed, err)
 		}
 		result, err := results.GetByOrderNo(ctx, order.OrderNo)
@@ -50,7 +50,7 @@ func TestResultCompressionStorage(t *testing.T) {
 		}
 
 		subtitle := strings.Repeat("s", threshold)
-		if err := results.UpdateSubtitle(ctx, order.OrderNo, "", subtitle); err != nil {
+		if err := results.UpdateSubtitle(ctx, order.OrderNo, subtitle); err != nil {
 			t.Fatal(err)
 		}
 		var resultType, subtitleType, prefix string
@@ -65,7 +65,7 @@ func TestResultCompressionStorage(t *testing.T) {
 		if err != nil || result == nil || result.ResultText != body || result.SubtitleText == nil || *result.SubtitleText != subtitle {
 			t.Fatalf("mixed TEXT and BLOB failed to round trip: %v", err)
 		}
-		if err := results.UpdateSubtitle(ctx, order.OrderNo, "", ""); err != nil {
+		if err := results.UpdateSubtitle(ctx, order.OrderNo, ""); err != nil {
 			t.Fatal(err)
 		}
 		result, err = results.GetByOrderNo(ctx, order.OrderNo)
@@ -73,7 +73,7 @@ func TestResultCompressionStorage(t *testing.T) {
 			t.Fatalf("empty subtitle failed to round trip: %v", err)
 		}
 		subtitle = body + " SRT"
-		if err := results.UpdateSubtitle(ctx, order.OrderNo, "", subtitle); err != nil {
+		if err := results.UpdateSubtitle(ctx, order.OrderNo, subtitle); err != nil {
 			t.Fatal(err)
 		}
 		if err := summaries.Create(ctx, &model.MeetingSummary{OrderNo: order.OrderNo, SummaryText: body}); err != nil {
@@ -99,7 +99,7 @@ func TestResultCompressionStorage(t *testing.T) {
 		if subtitleType != "blob" || summaryType != "blob" {
 			t.Fatalf("stored subtitle and summary types = %q, %q", subtitleType, summaryType)
 		}
-		if err := disabledResults.UpdateSubtitle(ctx, order.OrderNo, "", subtitle); err != nil {
+		if err := disabledResults.UpdateSubtitle(ctx, order.OrderNo, subtitle); err != nil {
 			t.Fatal(err)
 		}
 		if err := db.QueryRow("SELECT typeof(subtitle_text) FROM transcription_results WHERE order_no = ?", order.OrderNo).Scan(&subtitleType); err != nil || subtitleType != "text" {

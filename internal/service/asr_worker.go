@@ -131,7 +131,7 @@ func (w *ASRWorker) handleSuccess(ctx context.Context, order *model.Order, resul
 		return
 	}
 
-	completed, err := w.orderService.CompleteOrder(ctx, order.OrderNo, "", resultText)
+	completed, err := w.orderService.CompleteOrder(ctx, order.OrderNo, resultText)
 	if err != nil {
 		w.logger.Error("failed to complete order", zap.String("order_no", order.OrderNo.String()), zap.Error(err))
 		return

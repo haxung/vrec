@@ -109,6 +109,6 @@ func (s *OrderService) GetRecoverableOrders(ctx context.Context) ([]*model.Order
 	return s.orderRepo.GetRecoverableOrders(ctx)
 }
 
-func (s *OrderService) CompleteOrder(ctx context.Context, orderNo uuid.UUID, resultS3Key, resultText string) (bool, error) {
-	return s.orderRepo.CompleteOrder(ctx, orderNo, resultS3Key, resultText)
+func (s *OrderService) CompleteOrder(ctx context.Context, orderNo uuid.UUID, resultText string) (bool, error) {
+	return s.orderRepo.CompleteOrder(ctx, orderNo, resultText)
 }

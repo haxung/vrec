@@ -23,22 +23,21 @@ func (r *TranscriptionResultRepository) Create(ctx context.Context, result *mode
 		return err
 	}
 	query := `
-		INSERT INTO transcription_results (order_no, result_s3_key, result_text, subtitle_s3_key)
-		VALUES (?, ?, ?, ?)
+		INSERT INTO transcription_results (order_no, result_text)
+		VALUES (?, ?)
 		RETURNING id, created_at`
-	return r.db.QueryRowContext(ctx, query, result.OrderNo, result.ResultS3Key, body, result.SubtitleS3Key).
+	return r.db.QueryRowContext(ctx, query, result.OrderNo, body).
 		Scan(&result.ID, &result.CreatedAt)
 }
 
 func (r *TranscriptionResultRepository) GetByOrderNo(ctx context.Context, orderNo uuid.UUID) (*model.TranscriptionResult, error) {
 	query := `
-		SELECT id, order_no, COALESCE(result_s3_key, ''), COALESCE(result_text, ''),
-		       COALESCE(subtitle_s3_key, ''), subtitle_text, created_at
+		SELECT id, order_no, COALESCE(result_text, ''), subtitle_text, created_at
 		FROM transcription_results WHERE order_no = ?`
 	result := &model.TranscriptionResult{}
 	var body, subtitle []byte
 	err := r.db.QueryRowContext(ctx, query, orderNo).
-		Scan(&result.ID, &result.OrderNo, &result.ResultS3Key, &body, &result.SubtitleS3Key, &subtitle, &result.CreatedAt)
+		Scan(&result.ID, &result.OrderNo, &body, &subtitle, &result.CreatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -59,12 +58,12 @@ func (r *TranscriptionResultRepository) GetByOrderNo(ctx context.Context, orderN
 	return result, nil
 }
 
-func (r *TranscriptionResultRepository) UpdateSubtitle(ctx context.Context, orderNo uuid.UUID, subtitleS3Key, content string) error {
+func (r *TranscriptionResultRepository) UpdateSubtitle(ctx context.Context, orderNo uuid.UUID, content string) error {
 	body, err := encodeResultBody(content, r.compressionThreshold)
 	if err != nil {
 		return err
 	}
-	query := `UPDATE transcription_results SET subtitle_s3_key = ?, subtitle_text = ? WHERE order_no = ?`
-	_, err = r.db.ExecContext(ctx, query, subtitleS3Key, body, orderNo)
+	query := `UPDATE transcription_results SET subtitle_text = ? WHERE order_no = ?`
+	_, err = r.db.ExecContext(ctx, query, body, orderNo)
 	return err
 }

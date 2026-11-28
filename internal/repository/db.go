@@ -80,5 +80,21 @@ func initializeSchema(db *sql.DB) error {
 	if _, err := tx.Exec("CREATE INDEX IF NOT EXISTS idx_orders_owner ON orders(owner_id, created_at, order_no)"); err != nil {
 		return err
 	}
+	for _, legacy := range []struct{ table, column string }{
+		{"transcription_results", "result_s3_key"},
+		{"transcription_results", "subtitle_s3_key"},
+		{"meeting_summaries", "summary_s3_key"},
+	} {
+		var present bool
+		query := "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?) WHERE name = ?)"
+		if err := tx.QueryRow(query, legacy.table, legacy.column).Scan(&present); err != nil {
+			return err
+		}
+		if present {
+			if _, err := tx.Exec("ALTER TABLE " + legacy.table + " DROP COLUMN " + legacy.column); err != nil {
+				return err
+			}
+		}
+	}
 	return tx.Commit()
 }

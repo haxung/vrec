@@ -27,13 +27,10 @@ CREATE TABLE IF NOT EXISTS orders (
     updated_at      TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
 );
 
--- Result S3 keys are deprecated and retained for legacy reads.
 CREATE TABLE IF NOT EXISTS transcription_results (
     id              INTEGER PRIMARY KEY,
     order_no        TEXT NOT NULL REFERENCES orders(order_no),
-    result_s3_key   TEXT,
     result_text     TEXT,
-    subtitle_s3_key TEXT,
     subtitle_text   TEXT,
     created_at      TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
     updated_at      TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
@@ -42,7 +39,6 @@ CREATE TABLE IF NOT EXISTS transcription_results (
 CREATE TABLE IF NOT EXISTS meeting_summaries (
     id              INTEGER PRIMARY KEY,
     order_no        TEXT NOT NULL REFERENCES orders(order_no),
-    summary_s3_key  TEXT,
     summary_text    TEXT,
     created_at      TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
     updated_at      TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))

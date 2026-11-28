@@ -14,17 +14,16 @@ import (
 )
 
 type MeetingNoteService struct {
-	llmService  *LLMService
-	s3Service   *S3Service
+	llmService *LLMService
+
 	summaryRepo *repository.MeetingSummaryRepository
 	resultRepo  *repository.TranscriptionResultRepository
 	logger      *zap.Logger
 }
 
-func NewMeetingNoteService(llmService *LLMService, s3Service *S3Service, summaryRepo *repository.MeetingSummaryRepository, resultRepo *repository.TranscriptionResultRepository, logger *zap.Logger) *MeetingNoteService {
+func NewMeetingNoteService(llmService *LLMService, summaryRepo *repository.MeetingSummaryRepository, resultRepo *repository.TranscriptionResultRepository, logger *zap.Logger) *MeetingNoteService {
 	return &MeetingNoteService{
 		llmService:  llmService,
-		s3Service:   s3Service,
 		summaryRepo: summaryRepo,
 		resultRepo:  resultRepo,
 		logger:      logger,
@@ -88,13 +87,6 @@ func (s *MeetingNoteService) GenerateMeetingNote(ctx context.Context, orderNo uu
 	}
 
 	transcript := result.ResultText
-	if transcript == "" && result.ResultS3Key != "" {
-		data, err := s.s3Service.Download(ctx, result.ResultS3Key)
-		if err != nil {
-			return nil, fmt.Errorf("read transcription: %w", err)
-		}
-		transcript = string(data)
-	}
 	dialogueText, err := FormatTranscriptionDialogue(transcript)
 	if err != nil {
 		s.logger.Warn("failed to parse ASR result as structured format, using raw text",
@@ -134,14 +126,7 @@ func (s *MeetingNoteService) GetMeetingNoteContent(ctx context.Context, orderNo 
 	if summary == nil {
 		return "", errors.ErrMeetingNoteNotFound
 	}
-	if summary.SummaryText != "" {
-		return summary.SummaryText, nil
-	}
-	if summary.SummaryS3Key == "" {
-		return "", nil
-	}
-	data, err := s.s3Service.Download(ctx, summary.SummaryS3Key)
-	return string(data), err
+	return summary.SummaryText, nil
 }
 
 func (s *MeetingNoteService) IsLLMEnabled() bool {

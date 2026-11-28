@@ -16,14 +16,12 @@ import (
 )
 
 type SubtitleService struct {
-	s3Service  *S3Service
 	resultRepo *repository.TranscriptionResultRepository
 	logger     *zap.Logger
 }
 
-func NewSubtitleService(s3Service *S3Service, resultRepo *repository.TranscriptionResultRepository, logger *zap.Logger) *SubtitleService {
+func NewSubtitleService(resultRepo *repository.TranscriptionResultRepository, logger *zap.Logger) *SubtitleService {
 	return &SubtitleService{
-		s3Service:  s3Service,
 		resultRepo: resultRepo,
 		logger:     logger,
 	}
@@ -38,23 +36,16 @@ func (s *SubtitleService) GenerateSubtitle(ctx context.Context, orderNo uuid.UUI
 		return nil, fmt.Errorf("transcription result not found")
 	}
 
-	if result.SubtitleText != nil || result.SubtitleS3Key != "" {
+	if result.SubtitleText != nil {
 		return result, nil
 	}
 	transcript := result.ResultText
-	if transcript == "" && result.ResultS3Key != "" {
-		data, err := s.s3Service.Download(ctx, result.ResultS3Key)
-		if err != nil {
-			return nil, fmt.Errorf("read transcription: %w", err)
-		}
-		transcript = string(data)
-	}
 	srtContent, err := s.generateSRTFromASR(transcript)
 	if err != nil {
 		return nil, err
 	}
 
-	if err := s.resultRepo.UpdateSubtitle(ctx, orderNo, "", srtContent); err != nil {
+	if err := s.resultRepo.UpdateSubtitle(ctx, orderNo, srtContent); err != nil {
 		return nil, fmt.Errorf("update subtitle failed: %w", err)
 	}
 
@@ -72,14 +63,10 @@ func (s *SubtitleService) GetSubtitleContent(ctx context.Context, orderNo uuid.U
 	if err != nil {
 		return "", err
 	}
-	if result == nil || (result.SubtitleText == nil && result.SubtitleS3Key == "") {
+	if result == nil || result.SubtitleText == nil {
 		return "", errors.ErrSubtitleNotFound
 	}
-	if result.SubtitleText != nil {
-		return *result.SubtitleText, nil
-	}
-	data, err := s.s3Service.Download(ctx, result.SubtitleS3Key)
-	return string(data), err
+	return *result.SubtitleText, nil
 }
 
 func formatSRTTime(d time.Duration) string {
