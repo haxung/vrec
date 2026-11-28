@@ -5,9 +5,6 @@ package service
 import (
 	"context"
 	"flag"
-	"fmt"
-	"io"
-	"net/http"
 	"testing"
 
 	"vrec/internal/config"
@@ -42,33 +39,11 @@ func TestASRStatusAndDownload(t *testing.T) {
 
 	t.Logf("TaskID: %s, Status: %s", *queryTaskID, status)
 
-	if status == TaskStatusSUCCEEDED && resultURL != "" {
-		t.Logf("Result URL: %s", resultURL)
-
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, resultURL, nil)
+	if status == TaskStatusSUCCEEDED {
+		body, err := DownloadTranscription(ctx, resultURL)
 		if err != nil {
-			t.Fatalf("create request failed: %v", err)
+			t.Fatal(err)
 		}
-
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatalf("download failed: %v", err)
-		}
-		defer resp.Body.Close()
-
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			t.Fatalf("read body failed: %v", err)
-		}
-
 		t.Logf("Downloaded %d bytes", len(body))
-
-		preview := body
-		if len(preview) > 500 {
-			preview = preview[:500]
-		}
-		t.Logf("=== Preview (first 500 chars) ===\n%s", preview)
-	} else {
-		fmt.Printf("Task status: %s (resultURL: %s)\n", status, resultURL)
 	}
 }

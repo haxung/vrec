@@ -69,3 +69,21 @@ func TestMeetingSummaryPromptSelection(t *testing.T) {
 		})
 	}
 }
+
+func TestMeetingSummaryProviderErrorExcludesResponseBody(t *testing.T) {
+	llm := NewLLMService(&config.LLMConfig{
+		Enabled: true,
+		APIURL:  "https://llm.example/v1",
+		Model:   "demo",
+	}, zap.NewNop())
+	llm.httpClient.Transport = summaryTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusBadRequest,
+			Body:       io.NopCloser(strings.NewReader("synthetic private transcript")),
+		}, nil
+	})
+	_, err := llm.GenerateMeetingSummary(context.Background(), &GenerateSummaryRequest{Text: "synthetic transcript"})
+	if err == nil || err.Error() != "llm api returned HTTP 400" {
+		t.Fatal("provider failure should report only the HTTP status")
+	}
+}

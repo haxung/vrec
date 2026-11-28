@@ -122,7 +122,7 @@ func (w *ASRWorker) submit(ctx context.Context, order *model.Order) {
 }
 
 func (w *ASRWorker) handleSuccess(ctx context.Context, order *model.Order, resultURL string) {
-	resultText, err := w.downloadTranscription(ctx, resultURL)
+	resultText, err := DownloadTranscription(ctx, resultURL)
 	if err != nil {
 		w.logger.Error("failed to download transcription",
 			zap.String("order_no", order.OrderNo.String()),
@@ -149,15 +149,17 @@ func (w *ASRWorker) handleSuccess(ctx context.Context, order *model.Order, resul
 	)
 }
 
-func (w *ASRWorker) downloadTranscription(ctx context.Context, url string) (string, error) {
+var transcriptionClient = &http.Client{Timeout: time.Minute}
+
+func DownloadTranscription(ctx context.Context, url string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return "", err
+		return "", errors.New("transcription download request failed")
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := transcriptionClient.Do(req)
 	if err != nil {
-		return "", err
+		return "", errors.New("transcription download request failed")
 	}
 	defer resp.Body.Close()
 
@@ -214,23 +216,24 @@ func (w *ASRWorker) deliverCallback(ctx context.Context, order *model.Order, con
 }
 
 func (w *ASRWorker) sendCallback(ctx context.Context, order *model.Order, body []byte) {
+	if !isHTTPURL(order.CallbackURL) {
+		w.logger.Warn("invalid callback URL", zap.String("order_no", order.OrderNo.String()))
+		return
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, order.CallbackURL, bytes.NewReader(body))
 	if err != nil {
 		w.logger.Error("failed to create callback request",
 			zap.String("order_no", order.OrderNo.String()),
-			zap.Error(err),
 		)
 		return
 	}
 
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := orderCallbackClient.Do(req)
 	if err != nil {
 		w.logger.Error("failed to deliver callback",
 			zap.String("order_no", order.OrderNo.String()),
-			zap.String("callback_url", order.CallbackURL),
-			zap.Error(err),
 		)
 		return
 	}
@@ -239,12 +242,10 @@ func (w *ASRWorker) sendCallback(ctx context.Context, order *model.Order, body [
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		w.logger.Info("callback delivered successfully",
 			zap.String("order_no", order.OrderNo.String()),
-			zap.String("callback_url", order.CallbackURL),
 		)
 	} else {
 		w.logger.Warn("callback returned non-200 status",
 			zap.String("order_no", order.OrderNo.String()),
-			zap.String("callback_url", order.CallbackURL),
 			zap.Int("status", resp.StatusCode),
 		)
 	}

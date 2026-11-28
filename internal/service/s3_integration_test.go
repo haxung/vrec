@@ -52,7 +52,6 @@ func TestS3Service_Upload(t *testing.T) {
 	t.Logf("Key: %s", result.Key)
 	t.Logf("Size: %d", result.SizeBytes)
 	t.Logf("ContentType: %s", result.ContentType)
-	t.Logf("URL: %s", result.URL)
 }
 
 func TestS3Service_GeneratePresignedURL_15Seconds(t *testing.T) {
@@ -75,7 +74,9 @@ func TestS3Service_GeneratePresignedURL_15Seconds(t *testing.T) {
 		t.Fatalf("generate presigned url failed: %v", err)
 	}
 
-	t.Logf("URL: %s", url)
+	if url == "" {
+		t.Fatal("expected a signed download URL")
+	}
 	t.Logf("ExpiresAt: %s", expiresAt)
 
 	if !bytes.Contains([]byte(url), []byte("X-Amz-Expires=15")) {

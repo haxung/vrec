@@ -94,7 +94,9 @@ func TestASRService_TranscribeAndWait(t *testing.T) {
 
 			switch status {
 			case TaskStatusSUCCEEDED:
-				t.Logf("Result URL: %s", resultURL)
+				if resultURL == "" {
+					t.Fatal("successful ASR task has no result URL")
+				}
 				t.Log("=== SUCCESS ===")
 				return
 			case TaskStatusFAILED:

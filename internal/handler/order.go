@@ -140,6 +140,10 @@ func (h *OrderHandler) CreateOrder(c *gin.Context) {
 	}
 
 	audioInfo, reader, err := h.audioService.ParseFromURL(c.Request.Context(), req.AudioURL)
+	if stderrors.Is(err, service.ErrAudioSizeLimit) {
+		response.Error(c, errors.ErrAudioTooLarge.Code, errors.ErrAudioTooLarge.Msg)
+		return
+	}
 	if err != nil {
 		response.Error(c, errors.ErrInvalidParams.Code, "failed to parse audio from url")
 		return

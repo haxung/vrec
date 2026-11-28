@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -24,6 +25,8 @@ const (
 	MaxAudioSizeBytes   = 1 << 30     // 1GB
 	MaxAudioDurationSec = 6 * 60 * 60 // 6 hours
 )
+
+var ErrAudioSizeLimit = errors.New("audio file exceeds size limit")
 
 type AudioInfo struct {
 	Duration   int64  `json:"duration"`    // 时长（秒）
@@ -54,18 +57,18 @@ func (s *AudioService) ParseFromReader(ctx context.Context, reader io.Reader, fi
 }
 
 func (s *AudioService) ParseFromURL(ctx context.Context, urlStr string) (*AudioInfo, io.ReadCloser, error) {
-	if !isAudioURL(urlStr) {
-		return nil, nil, fmt.Errorf("invalid url: %s", urlStr)
+	if !isHTTPURL(urlStr) {
+		return nil, nil, errors.New("invalid audio URL")
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlStr, nil)
 	if err != nil {
-		return nil, nil, fmt.Errorf("create request failed: %w", err)
+		return nil, nil, errors.New("could not create audio download request")
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := remoteAudioClient.Do(req)
 	if err != nil {
-		return nil, nil, fmt.Errorf("fetch url failed: %w", err)
+		return nil, nil, errors.New("audio download request failed")
 	}
 	defer resp.Body.Close()
 
@@ -73,13 +76,15 @@ func (s *AudioService) ParseFromURL(ctx context.Context, urlStr string) (*AudioI
 		return nil, nil, fmt.Errorf("fetch url failed: status %d", resp.StatusCode)
 	}
 
-	tmpDir := os.TempDir()
-	tmpFile, err := os.CreateTemp(tmpDir, "audio-*")
+	if resp.ContentLength > MaxAudioSizeBytes {
+		return nil, nil, ErrAudioSizeLimit
+	}
+	tmpFile, err := os.CreateTemp("", "audio-*")
 	if err != nil {
 		return nil, nil, fmt.Errorf("create temp file failed: %w", err)
 	}
 	reader := &temporaryAudio{File: tmpFile}
-	if _, err := io.Copy(tmpFile, resp.Body); err != nil {
+	if _, err := copyLimitedAudio(tmpFile, resp.Body, MaxAudioSizeBytes); err != nil {
 		reader.Close()
 		return nil, nil, fmt.Errorf("write temp file failed: %w", err)
 	}
@@ -138,10 +143,28 @@ func (s *AudioService) ValidateAudio(info *AudioInfo) error {
 	return nil
 }
 
-func isAudioURL(urlStr string) bool {
+func copyLimitedAudio(dst io.Writer, src io.Reader, limit int64) (int64, error) {
+	n, err := io.CopyN(dst, src, limit)
+	if err == io.EOF {
+		return n, nil
+	}
+	if err != nil {
+		return n, err
+	}
+	more, err := io.CopyN(io.Discard, src, 1)
+	if more > 0 {
+		return n, ErrAudioSizeLimit
+	}
+	if err == io.EOF {
+		err = nil
+	}
+	return n, err
+}
+
+func isHTTPURL(urlStr string) bool {
 	u, err := url.Parse(urlStr)
 	if err != nil {
 		return false
 	}
-	return u.Scheme == "http" || u.Scheme == "https"
+	return u.Hostname() != "" && u.User == nil && (u.Scheme == "http" || u.Scheme == "https")
 }

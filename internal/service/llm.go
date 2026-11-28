@@ -103,13 +103,13 @@ func (s *LLMService) GenerateMeetingSummary(ctx context.Context, req *GenerateSu
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("llm api returned HTTP %d", resp.StatusCode)
+	}
+
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return "", fmt.Errorf("read response failed: %w", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("llm api failed, status: %d, body: %s", resp.StatusCode, string(respBody))
 	}
 
 	var result struct {
