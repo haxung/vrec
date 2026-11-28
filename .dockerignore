@@ -3,7 +3,7 @@
 !go.sum
 !cmd/main.go
 !cmd/main_test.go
-!cmd/local/main.go
+!cmd/local/*.go
 !cmd/accounts/main.go
 !internal/**/*.go
 !internal/repository/schema.sql

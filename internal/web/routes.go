@@ -16,6 +16,13 @@ import (
 //go:embed index.html app.js style.css fonts/*
 var assets embed.FS
 
+// RegisterAppearance makes the workbench stylesheet and font available to another local interface.
+func RegisterAppearance(mux *http.ServeMux) {
+	files := http.FileServerFS(assets)
+	mux.Handle("GET /style.css", files)
+	mux.Handle("GET /fonts/noto-serif-sc-heading.woff2", files)
+}
+
 const cookieName = "vrec_session"
 
 type Routes struct {

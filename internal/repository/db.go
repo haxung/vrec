@@ -23,21 +23,34 @@ func init() {
 }
 
 func NewDB(cfg *config.DBConfig) (*sql.DB, error) {
-	path, err := filepath.Abs(cfg.Path)
+	db, err := OpenSQLite(cfg.Path, false)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := initializeSchema(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("initialize SQLite schema: %w", err)
+	}
+	return db, nil
+}
+
+func OpenSQLite(filename string, readOnly bool) (*sql.DB, error) {
+	path, err := filepath.Abs(filename)
 	if err != nil {
 		return nil, fmt.Errorf("resolve SQLite path: %w", err)
 	}
-	dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "_foreign_keys=on&_busy_timeout=5000"}
+	query := url.Values{"_foreign_keys": {"on"}, "_busy_timeout": {"5000"}}
+	if readOnly {
+		query.Set("mode", "ro")
+	}
+	dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: query.Encode()}
 	db, err := sql.Open(sqliteDriver, dsn.String())
 	if err != nil {
 		return nil, fmt.Errorf("open SQLite: %w", err)
 	}
 	db.SetMaxOpenConns(1)
 
-	if err := initializeSchema(db); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("initialize SQLite schema: %w", err)
-	}
 	return db, nil
 }
 

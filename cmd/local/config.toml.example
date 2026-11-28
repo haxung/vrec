@@ -11,15 +11,15 @@ model = "qwen-audio-3.1-asr-flash-filetrans"
 api_key = ""
 
 [llm]
-enabled = true
+enabled = false # 填写 LLM 配置后按需启用
 api_url = "https://api.openai.com/v1"
 api_key = ""
 model = "gpt-4o-mini"
 meeting_summary_prompt = "" # 留空使用内置提示词
 
 [input]
-path = "./audio"
-output_dir = "./output"
+path = "audio"
+output_dir = "output" # 工作台的 batch.db 和转写产物保存在此目录
 
 [logger]
 level = "info"
