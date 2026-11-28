@@ -2,7 +2,7 @@
 
 const byId = (id) => document.getElementById(id);
 const statusLabels = {pending: "排队中", processing: "转写中", success: "已完成", failed: "失败", canceled: "已取消", expired: "已过期"};
-const extensions = {transcript: "txt", subtitles: "srt", meeting_notes: "md"};
+const extensions = {transcript: "txt", subtitles: "srt", meeting_notes: "txt"};
 const pageSize = 20;
 let orders = [];
 let selected = "";

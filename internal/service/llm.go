@@ -16,7 +16,7 @@ import (
 	"go.uber.org/zap"
 )
 
-//go:embed meeting_summary_prompt.txt
+//go:embed meeting_summary_prompt.md
 var defaultMeetingSummaryPrompt string
 
 type LLMService struct {

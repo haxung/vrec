@@ -7,7 +7,7 @@
 !cmd/accounts/main.go
 !internal/**/*.go
 !internal/repository/schema.sql
-!internal/service/meeting_summary_prompt.txt
+!internal/service/meeting_summary_prompt.md
 !pkg/**/*.go
 !internal/web/*.html
 !internal/web/*.css

@@ -227,7 +227,7 @@ func findAudioFiles(path, outputDir string, needSummary bool, zapLog *zap.Logger
 		basename := getBasename(f.audioPath)
 		transcriptPath := filepath.Join(outputDir, basename+".txt")
 		if fileExists(transcriptPath) {
-			if needSummary && !fileExists(filepath.Join(outputDir, basename+"_summary.md")) {
+			if needSummary && !fileExists(filepath.Join(outputDir, basename+"_summary.txt")) {
 				f.summaryOnly = true
 				unprocessed = append(unprocessed, f)
 				continue
@@ -299,7 +299,7 @@ func processAudioFile(
 		if err != nil {
 			return fmt.Errorf("read saved transcript: %w", err)
 		}
-		return generateMeetingSummary(ctx, llmService, string(transcript), filepath.Join(outputDir, basename+"_summary.md"), zapLog)
+		return generateMeetingSummary(ctx, llmService, string(transcript), filepath.Join(outputDir, basename+"_summary.txt"), zapLog)
 	}
 
 	fs := task.state
@@ -443,7 +443,7 @@ func saveTranscriptionResult(ctx context.Context, llmService *service.LLMService
 		zap.String("path", transcriptPath))
 
 	if llmService != nil && llmService.IsEnabled() {
-		summaryPath := filepath.Join(outputDir, basename+"_summary.md")
+		summaryPath := filepath.Join(outputDir, basename+"_summary.txt")
 		if !fileExists(summaryPath) {
 			return generateMeetingSummary(ctx, llmService, dialogueText, summaryPath, zapLog)
 		}
