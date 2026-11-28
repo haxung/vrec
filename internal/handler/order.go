@@ -2,18 +2,10 @@ package handler
 
 import (
 	"encoding/json"
-	stderrors "errors"
-	"io"
-	"mime"
 	"net/http"
-	"net/url"
-	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
-	"vrec/internal/middleware"
 	"vrec/internal/model"
 	"vrec/internal/repository"
 	"vrec/internal/service"
@@ -46,156 +38,6 @@ func NewOrderHandler(orderService *service.OrderService, resultService *service.
 		meetingService:  meetingService,
 		logger:          logger,
 	}
-}
-
-type CreateOrderReq struct {
-	AudioURL        string `json:"audio_url" binding:"required"`
-	NeedSubtitle    bool   `json:"need_subtitle"`
-	NeedMeetingNote bool   `json:"need_meeting_note"`
-	CallbackURL     string `json:"callback_url"`
-}
-
-func (h *OrderHandler) CreateOrderStream(c *gin.Context) {
-	const multipartOverhead = 10 << 20
-	ctx := c.Request.Context()
-	uploadLog := h.logger.With(zap.String("request_id", c.Writer.Header().Get(middleware.RequestIDHeader)))
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, service.MaxAudioSizeBytes+multipartOverhead)
-	if err := c.Request.ParseMultipartForm(0); err != nil {
-		uploadLog.Warn("audio upload body could not be read", zap.Error(err))
-		var limit *http.MaxBytesError
-		if stderrors.As(err, &limit) {
-			response.Error(c, errors.ErrAudioTooLarge.Code, errors.ErrAudioTooLarge.Msg)
-		} else {
-			response.Error(c, errors.ErrInvalidParams.Code, "invalid multipart upload")
-		}
-		return
-	}
-	defer c.Request.MultipartForm.RemoveAll()
-
-	file, header, err := c.Request.FormFile("audio")
-	if err != nil {
-		uploadLog.Warn("audio upload file could not be opened", zap.Error(err))
-		response.Error(c, errors.ErrInvalidParams.Code, "missing audio file")
-		return
-	}
-	defer file.Close()
-	uploadLog = uploadLog.With(zap.Int64("audio_bytes", header.Size))
-
-	if header.Size > service.MaxAudioSizeBytes {
-		uploadLog.Warn("audio upload exceeds size limit")
-		response.Error(c, errors.ErrAudioTooLarge.Code, errors.ErrAudioTooLarge.Msg)
-		return
-	}
-	var audioInfo *service.AudioInfo
-	if diskFile, ok := file.(*os.File); ok {
-		audioInfo, err = h.audioService.ProbeFile(ctx, diskFile.Name())
-	} else {
-		// A shared multipart temp file may contain other parts.
-		audioInfo, err = h.audioService.ParseFromReader(ctx, file, header.Filename)
-	}
-	if err != nil {
-		uploadLog.Warn("audio upload probe failed", zap.Error(err))
-		response.Error(c, errors.ErrInvalidParams.Code, "failed to parse audio")
-		return
-	}
-
-	if !h.validateAudio(c, audioInfo) {
-		uploadLog.Warn("audio upload failed validation", zap.Int64("duration_seconds", audioInfo.Duration))
-		return
-	}
-
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		uploadLog.Error("audio upload could not be rewound", zap.Error(err))
-		response.Error(c, errors.ErrInternalError.Code, "failed to rewind audio")
-		return
-	}
-
-	s3Key := h.s3Service.GenerateKeyWithFilename("audio", header.Filename)
-	contentType := mime.TypeByExtension(filepath.Ext(header.Filename))
-	uploadResult, err := h.s3Service.Upload(c.Request.Context(), s3Key, file, audioInfo.Size, contentType)
-	if err != nil {
-		uploadLog.Error("audio upload to S3 failed", zap.Error(err))
-		response.Error(c, errors.ErrInternalError.Code, "failed to upload to s3")
-		return
-	}
-
-	a, _ := strconv.ParseBool(c.Request.FormValue("need_subtitle"))
-	b, _ := strconv.ParseBool(c.Request.FormValue("need_meeting_note"))
-	callbackURL := c.Request.FormValue("callback_url")
-	order, err := h.orderService.CreateOrder(c.Request.Context(), web.UserID(c), uploadResult.URL, model.OrderSourceStream, audioInfo, a, b, callbackURL, uploadResult)
-	if err != nil {
-		uploadLog.Error("create order failed", zap.Error(err))
-		response.Error(c, errors.ErrInternalError.Code, errors.ErrInternalError.Msg)
-		return
-	}
-
-	writeOrderAccepted(c, order)
-}
-
-func (h *OrderHandler) CreateOrder(c *gin.Context) {
-	var req CreateOrderReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Error(c, errors.ErrInvalidParams.Code, "invalid parameters: "+err.Error())
-		return
-	}
-
-	audioInfo, reader, err := h.audioService.ParseFromURL(c.Request.Context(), req.AudioURL)
-	if stderrors.Is(err, service.ErrAudioSizeLimit) {
-		response.Error(c, errors.ErrAudioTooLarge.Code, errors.ErrAudioTooLarge.Msg)
-		return
-	}
-	if err != nil {
-		response.Error(c, errors.ErrInvalidParams.Code, "failed to parse audio from url")
-		return
-	}
-
-	defer reader.Close()
-
-	if !h.validateAudio(c, audioInfo) {
-		return
-	}
-
-	filename := extractFilenameFromURL(req.AudioURL)
-	s3Key := h.s3Service.GenerateKeyWithFilename("audio", filename)
-	contentType := mime.TypeByExtension(filepath.Ext(filename))
-	uploadResult, err := h.s3Service.Upload(c.Request.Context(), s3Key, reader, audioInfo.Size, contentType)
-	if err != nil {
-		response.Error(c, errors.ErrInternalError.Code, "failed to upload to s3")
-		return
-	}
-
-	order, err := h.orderService.CreateOrder(c.Request.Context(), web.UserID(c), req.AudioURL, model.OrderSourceRemote, audioInfo, req.NeedSubtitle, req.NeedMeetingNote, req.CallbackURL, uploadResult)
-	if err != nil {
-		h.logger.Error("create order failed", zap.Error(err))
-		response.Error(c, errors.ErrInternalError.Code, errors.ErrInternalError.Msg)
-		return
-	}
-
-	writeOrderAccepted(c, order)
-}
-
-func (h *OrderHandler) validateAudio(c *gin.Context, audioInfo *service.AudioInfo) bool {
-	if err := h.audioService.ValidateAudio(audioInfo); err != nil {
-		if strings.Contains(err.Error(), "size") {
-			response.Error(c, errors.ErrAudioTooLarge.Code, errors.ErrAudioTooLarge.Msg)
-			return false
-		}
-		if strings.Contains(err.Error(), "duration") {
-			response.Error(c, errors.ErrAudioTooLong.Code, errors.ErrAudioTooLong.Msg)
-			return false
-		}
-		response.Error(c, errors.ErrInvalidParams.Code, err.Error())
-		return false
-	}
-	return true
-}
-
-func writeOrderAccepted(c *gin.Context, order *model.Order) {
-	response.Success(c, gin.H{
-		"order_no":       order.OrderNo.String(),
-		"status":         order.Status,
-		"audio_duration": order.AudioDuration,
-	})
 }
 
 type GetOrderReq struct {
@@ -467,16 +309,4 @@ func (h *OrderHandler) getArtifact(c *gin.Context, kind repository.ArtifactKind)
 
 func artifactState(orderNo uuid.UUID, status repository.ArtifactStatus) gin.H {
 	return gin.H{"order_no": orderNo.String(), "status": status}
-}
-
-func extractFilenameFromURL(rawURL string) string {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return "audio.mp3" // 默认文件名
-	}
-	filename := filepath.Base(u.Path)
-	if filename == "" || filename == "." || filename == "/" {
-		return "audio.mp3"
-	}
-	return filename
 }

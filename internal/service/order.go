@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -28,18 +27,6 @@ func NewOrderService(orderRepo *repository.OrderRepository, asrService *ASRServi
 	}
 }
 
-func (s *OrderService) CreateOrder(ctx context.Context, ownerID int64, originalURL string, source model.OrderSource, audioInfo *AudioInfo, needSubtitle, needMeetingNote bool, callbackURL string, upload *UploadResult) (*model.Order, error) {
-	orderNo, err := uuid.NewV7()
-	if err != nil {
-		return nil, fmt.Errorf("generate order UUID: %w", err)
-	}
-	order := newOrder(orderNo, ownerID, originalURL, source, audioInfo, needSubtitle, needMeetingNote, callbackURL, upload)
-	if err := s.orderRepo.Create(ctx, order); err != nil {
-		return nil, err
-	}
-	return order, nil
-}
-
 func newOrder(orderNo uuid.UUID, ownerID int64, originalURL string, source model.OrderSource, audioInfo *AudioInfo, needSubtitle, needMeetingNote bool, callbackURL string, upload *UploadResult) *model.Order {
 	return &model.Order{
 		OwnerID:         &ownerID,
@@ -60,7 +47,6 @@ func newOrder(orderNo uuid.UUID, ownerID int64, originalURL string, source model
 		NeedSubtitle:    needSubtitle,
 		NeedMeetingNote: needMeetingNote,
 	}
-
 }
 
 func (s *OrderService) DeleteRecord(ctx context.Context, ownerID int64, orderNo uuid.UUID) (bool, error) {

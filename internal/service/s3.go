@@ -82,18 +82,13 @@ func (s *S3Service) Upload(ctx context.Context, key string, body io.Reader, size
 		ContentDisposition: aws.String("inline"), // 浏览器预览而非下载
 	}
 
-	_, err := s.s3Client.PutObject(ctx, input)
+	url, expiresAt, err := s.GeneratePresignedURL(ctx, key, time.Duration(s.cfg.URLExpireDays)*24*time.Hour)
 	if err != nil {
-		return nil, fmt.Errorf("s3 upload failed: %w", err)
+		return nil, err
 	}
 
-	expiresAt := time.Now().Add(time.Duration(s.cfg.URLExpireDays) * 24 * time.Hour)
-	presignResult, err := s.presigner.PresignGetObject(ctx, &s3.GetObjectInput{
-		Bucket: aws.String(s.cfg.Bucket),
-		Key:    aws.String(key),
-	}, s3.WithPresignExpires(time.Until(expiresAt)))
-	if err != nil {
-		return nil, fmt.Errorf("generate presigned url failed: %w", err)
+	if _, err := s.s3Client.PutObject(ctx, input); err != nil {
+		return nil, fmt.Errorf("s3 upload failed: %w", err)
 	}
 
 	s.logger.Info("s3 upload success",
@@ -104,7 +99,7 @@ func (s *S3Service) Upload(ctx context.Context, key string, body io.Reader, size
 
 	return &UploadResult{
 		Key:         key,
-		URL:         presignResult.URL,
+		URL:         url,
 		ExpiresAt:   expiresAt,
 		SizeBytes:   size,
 		ContentType: contentType,
@@ -178,4 +173,11 @@ func sanitizeFilename(name string) string {
 		" ", "_",
 	)
 	return replacer.Replace(name)
+}
+
+func (s *S3Service) deleteObject(ctx context.Context, key string) error {
+	_, err := s.s3Client.DeleteObject(ctx, &s3.DeleteObjectInput{
+		Bucket: aws.String(s.cfg.Bucket), Key: aws.String(key),
+	})
+	return err
 }

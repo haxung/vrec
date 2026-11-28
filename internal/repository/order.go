@@ -47,6 +47,12 @@ func (r *OrderRepository) create(ctx context.Context, order *model.Order, direct
 	).Scan(&order.ID, &order.CreatedAt, &order.UpdatedAt)
 }
 
+func (r *OrderRepository) HasOrderAudio(ctx context.Context, orderNo uuid.UUID, key string) (bool, error) {
+	var exists bool
+	err := r.db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM orders WHERE order_no = ? AND s3_key = ?)", orderNo, key).Scan(&exists)
+	return exists, err
+}
+
 func (r *OrderRepository) GetByOrderNo(ctx context.Context, orderNo uuid.UUID) (*model.Order, error) {
 	query := `
 		SELECT id, order_no, status, task_id, callback_url,

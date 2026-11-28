@@ -67,10 +67,3 @@ func (s *S3Service) openDirectUpload(ctx context.Context, key string, size int64
 	}
 	return object.Body, nil
 }
-
-func (s *S3Service) deleteDirectUploadObject(ctx context.Context, key string) error {
-	_, err := s.s3Client.DeleteObject(ctx, &s3.DeleteObjectInput{
-		Bucket: aws.String(s.cfg.Bucket), Key: aws.String(key),
-	})
-	return err
-}

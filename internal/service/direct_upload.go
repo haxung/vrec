@@ -87,7 +87,7 @@ func (s *OrderService) CompleteDirectUpload(ctx context.Context, storage *S3Serv
 		}
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		if err := storage.deleteDirectUploadObject(cleanup, key); err != nil {
+		if err := storage.deleteObject(cleanup, key); err != nil {
 			s.logger.Warn("delete unclaimed direct upload copy failed", zap.String("upload_id", id.String()), zap.Error(err))
 		}
 	}()
