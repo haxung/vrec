@@ -56,7 +56,7 @@ func TestNew(t *testing.T) {
 
 	assert.Equal(t, ErrCodeOrderNotFound, e.Code)
 	assert.Equal(t, "order not found", e.Msg)
-	assert.Nil(t, e.Err)
+	assert.NoError(t, e.Err)
 }
 
 func TestErrorCode_String(t *testing.T) {

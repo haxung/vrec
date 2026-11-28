@@ -4,6 +4,8 @@
 
 构建依赖见[快速开始](../README.md#快速开始)。在仓库根目录运行 `npm start` 或 `./scripts/restart.sh`。脚本编译并重启 Go 服务，在用户级 systemd 可用时交由它托管。Web 静态资源嵌入 Go 二进制，修改资源后通过同一脚本重新构建。
 
+工作台的实现与浏览器验收要求见 [Web 前端规范](web-frontend.md)。
+
 | 环境变量 | 默认值 |
 | --- | --- |
 | `VREC_CONFIG` | `config.toml` |
@@ -12,11 +14,15 @@
 
 启动输出见 `bin/vrec-dev.log`，应用日志位置由 `[logger].path` 决定。与 Docker 实例并行运行时，使用独立的数据库和日志路径，并为本地实例指定空闲端口，例如 `VREC_PORT=18082 npm start`。
 
-## 测试
+## 检查与测试
+
+本地安装与 CI 一致的 [golangci-lint v2.15.0](https://github.com/golangci/golangci-lint/releases/tag/v2.15.0)。`.golangci.yml` 配置静态检查，覆盖普通 Go 源码和测试源码。
+
+在标准规则之外，检查 HTTP 响应体和 SQL 查询资源的关闭、行迭代错误、错误分支、时长运算、Gin 用法、Testify 断言和 `nolint` 指令。
 
 ```sh
+golangci-lint run ./...
 go test -race ./...
-go vet ./...
 python3 scripts/check-doc-links.py
 docker compose config --quiet
 ```

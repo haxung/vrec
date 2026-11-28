@@ -1,0 +1,21 @@
+version: "2"
+
+run:
+  tests: true
+  modules-download-mode: readonly
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - durationcheck
+    - ginkgolinter
+    - nilerr
+    - nilnesserr
+    - nolintlint
+    - rowserrcheck
+    - sqlclosecheck
+    - testifylint
+  disable:
+    # 启用前需单独处理现有未检查的错误返回值。
+    - errcheck

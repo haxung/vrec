@@ -33,10 +33,13 @@ jobs:
             exit 1
           fi
           python3 scripts/check-doc-links.py
-      - name: Test and analyze Go code
+      - name: Lint Go code
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+      - name: Test Go code
         run: |
           go test -race ./...
-          go vet ./...
           go test -tags integration -run '^$' ./internal/service
       - name: Validate Compose configuration
         run: docker compose config --quiet
