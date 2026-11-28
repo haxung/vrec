@@ -20,6 +20,7 @@ url_expire_days = 3
 api_key = ""
 api_url = "https://cn-beijing.maas.qianwenaiapi.com/api/v1"
 model = "qwen-audio-3.1-asr-flash-filetrans"
+# callback_url = "" # 可选，由 VREC 转交给 ASR 服务
 
 [llm]
 enabled = false
