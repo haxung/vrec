@@ -2,45 +2,68 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"vrec/internal/model"
 )
 
 type TranscriptionResultRepository struct {
-	db *pgxpool.Pool
+	db                   *sql.DB
+	compressionThreshold int
 }
 
-func NewTranscriptionResultRepository(db *pgxpool.Pool) *TranscriptionResultRepository {
-	return &TranscriptionResultRepository{db: db}
+func NewTranscriptionResultRepository(db *sql.DB, compressionThresholdBytes ...int) *TranscriptionResultRepository {
+	return &TranscriptionResultRepository{db: db, compressionThreshold: resultCompressionThreshold(compressionThresholdBytes)}
 }
 
 func (r *TranscriptionResultRepository) Create(ctx context.Context, result *model.TranscriptionResult) error {
+	body, err := encodeResultBody(result.ResultText, r.compressionThreshold)
+	if err != nil {
+		return err
+	}
 	query := `
-		INSERT INTO transcription_results (order_no, result_s3_key, result_text, subtitle_s3_key)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO transcription_results (order_no, result_text)
+		VALUES (?, ?)
 		RETURNING id, created_at`
-	return r.db.QueryRow(ctx, query, result.OrderNo, result.ResultS3Key, result.ResultText, result.SubtitleS3Key).
+	return r.db.QueryRowContext(ctx, query, result.OrderNo, body).
 		Scan(&result.ID, &result.CreatedAt)
 }
 
 func (r *TranscriptionResultRepository) GetByOrderNo(ctx context.Context, orderNo uuid.UUID) (*model.TranscriptionResult, error) {
 	query := `
-		SELECT id, order_no, result_s3_key, result_text, subtitle_s3_key, created_at
-		FROM transcription_results WHERE order_no = $1`
+		SELECT id, order_no, COALESCE(result_text, ''), subtitle_text, created_at
+		FROM transcription_results WHERE order_no = ?`
 	result := &model.TranscriptionResult{}
-	err := r.db.QueryRow(ctx, query, orderNo).
-		Scan(&result.ID, &result.OrderNo, &result.ResultS3Key, &result.ResultText, &result.SubtitleS3Key, &result.CreatedAt)
-	if err == pgx.ErrNoRows {
+	var body, subtitle []byte
+	err := r.db.QueryRowContext(ctx, query, orderNo).
+		Scan(&result.ID, &result.OrderNo, &body, &subtitle, &result.CreatedAt)
+	if err == sql.ErrNoRows {
 		return nil, nil
 	}
-	return result, err
+	if err != nil {
+		return nil, err
+	}
+	result.ResultText, err = decodeResultBody(body)
+	if err != nil {
+		return nil, err
+	}
+	if subtitle != nil {
+		text, err := decodeResultBody(subtitle)
+		if err != nil {
+			return nil, err
+		}
+		result.SubtitleText = &text
+	}
+	return result, nil
 }
 
-func (r *TranscriptionResultRepository) UpdateSubtitle(ctx context.Context, orderNo uuid.UUID, subtitleS3Key string) error {
-	query := `UPDATE transcription_results SET subtitle_s3_key = $1 WHERE order_no = $2`
-	_, err := r.db.Exec(ctx, query, subtitleS3Key, orderNo)
+func (r *TranscriptionResultRepository) UpdateSubtitle(ctx context.Context, orderNo uuid.UUID, content string) error {
+	body, err := encodeResultBody(content, r.compressionThreshold)
+	if err != nil {
+		return err
+	}
+	query := `UPDATE transcription_results SET subtitle_text = ? WHERE order_no = ?`
+	_, err = r.db.ExecContext(ctx, query, body, orderNo)
 	return err
 }

@@ -3,16 +3,21 @@ package service
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"vrec/internal/config"
 
 	"go.uber.org/zap"
 )
+
+//go:embed meeting_summary_prompt.md
+var defaultMeetingSummaryPrompt string
 
 type LLMService struct {
 	cfg        *config.LLMConfig
@@ -58,15 +63,8 @@ func (s *LLMService) GenerateMeetingSummary(ctx context.Context, req *GenerateSu
 	}
 
 	systemPrompt := s.cfg.MeetingSummaryPrompt
-	if systemPrompt == "" {
-		systemPrompt = `你是一个专业的会议纪要生成助手。请根据提供的会议转写文本，生成结构化的会议纪要，包括：
-1. 会议主题/标题
-2. 会议时间（如果提到）
-3. 与会人员（如果提到）
-4. 会议要点/讨论内容
-5. 会议决议/下一步行动
-
-请用中文回复，只输出会议纪要内容，不要有其他解释。`
+	if strings.TrimSpace(systemPrompt) == "" {
+		systemPrompt = defaultMeetingSummaryPrompt
 	}
 
 	temperature := s.cfg.Temperature
@@ -80,7 +78,10 @@ func (s *LLMService) GenerateMeetingSummary(ctx context.Context, req *GenerateSu
 			{"role": "system", "content": systemPrompt},
 			{"role": "user", "content": req.Text},
 		},
-		"temperature": temperature,
+	}
+
+	if model != "gpt-5-mini" && !strings.HasPrefix(model, "gpt-5-mini-") {
+		payload["temperature"] = temperature
 	}
 
 	body, err := json.Marshal(payload)
@@ -102,13 +103,13 @@ func (s *LLMService) GenerateMeetingSummary(ctx context.Context, req *GenerateSu
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("llm api returned HTTP %d", resp.StatusCode)
+	}
+
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return "", fmt.Errorf("read response failed: %w", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("llm api failed, status: %d, body: %s", resp.StatusCode, string(respBody))
 	}
 
 	var result struct {

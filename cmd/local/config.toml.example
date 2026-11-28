@@ -1,0 +1,31 @@
+[s3]
+endpoint = "https://s3.amazonaws.com"
+access_key = ""
+secret_key = ""
+bucket = "vrec"
+region = "us-east-1"
+
+[asr]
+api_url = "https://cn-beijing.maas.qianwenaiapi.com/api/v1"
+model = "qwen-audio-3.1-asr-flash-filetrans"
+api_key = ""
+
+[llm]
+enabled = false # 填写 LLM 配置后按需启用
+api_url = "https://api.openai.com/v1"
+api_key = ""
+model = "gpt-4o-mini"
+meeting_summary_prompt = "" # 留空使用内置提示词
+
+[input]
+path = "audio"
+output_dir = "output" # 工作台的 batch.db 和转写产物保存在此目录
+
+[logger]
+level = "info"
+format = "json"
+path = "app.log" # 留空输出到 stderr
+max_size = 100
+max_backups = 30
+max_age = 7
+compress = true

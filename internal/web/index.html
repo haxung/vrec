@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VREC · 录音工作台</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>VREC<span class="brand-detail">录音工作台</span></a>
+    <div id="profile" class="profile" hidden><span id="username"></span><button id="logout" class="secondary">退出登录</button></div>
+  </div>
+</header>
+<main>
+  <p id="startup" class="quiet" role="status">正在检查登录状态…</p>
+  <section id="signin" class="sign-in card" aria-labelledby="signin-title" hidden>
+    <div class="sign-in-art" aria-hidden="true">
+      <span class="waveform"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+    </div>
+    <div class="sign-in-body">
+      <h1 id="signin-title">登录录音工作台</h1>
+      <p class="quiet">使用管理员提供的账号登录。</p>
+      <form id="login-form" action="/auth/login" method="post">
+        <label for="login-name">用户名</label><input id="login-name" name="username" autocomplete="username" maxlength="64" required>
+        <label for="login-password">密码</label>
+        <div class="password-field">
+          <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+          <button id="toggle-password" class="password-toggle" type="button" aria-controls="login-password" aria-label="显示密码"><span class="password-icon" aria-hidden="true"></span></button>
+        </div>
+        <button class="primary" type="submit">登录</button>
+      </form>
+      <p id="login-message" class="feedback" role="status"></p>
+    </div>
+  </section>
+  <section id="workspace" hidden>
+    <div class="workspace-hero">
+      <div class="intro">
+        <h1>我的录音</h1>
+        <p>上传录音，查看转写、字幕和会议纪要。</p>
+        <span class="waveform" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      </div>
+      <section class="upload" aria-labelledby="upload-title">
+        <h2 id="upload-title">上传录音</h2>
+        <form id="upload-form" aria-labelledby="upload-title" action="/orders/stream" method="post" enctype="multipart/form-data">
+          <div class="file-picker">
+            <label for="audio">选择音频</label>
+            <span id="selected-audio" aria-hidden="true">未选择文件</span>
+            <input id="audio" name="audio" aria-describedby="audio-hint" type="file" accept="audio/*,.m4a,.wma,.opus" required>
+          </div>
+          <p id="audio-hint" class="hint">支持 M4A、MP3、WAV、FLAC 等，最大 1 GB。</p>
+          <button class="primary" type="submit">开始转写</button>
+        </form>
+        <progress id="upload-progress" max="100" aria-label="录音上传进度" hidden></progress>
+        <p id="upload-message" class="feedback" role="status"></p>
+      </section>
+    </div>
+    <div class="layout">
+      <section class="card library" aria-labelledby="orders-title">
+        <div class="section-head">
+          <h2 id="orders-title" tabindex="-1">转写记录</h2>
+          <button id="refresh" type="button" class="icon-button" aria-label="刷新记录" title="刷新记录"><span class="refresh-icon" aria-hidden="true"></span></button>
+        </div>
+        <search>
+          <form id="order-search" action="/orders" method="get" aria-labelledby="order-search-label">
+            <label id="order-search-label" class="visually-hidden" for="order-query">搜索订单名或订单号</label>
+            <div class="order-search-field">
+              <span class="search-icon" aria-hidden="true"></span>
+              <input id="order-query" name="q" type="search" placeholder="搜索订单名或订单号" maxlength="200" enterkeyhint="search">
+              <button id="clear-order-query" class="icon-button reset-query" type="button" aria-label="清除搜索" title="清除搜索" hidden><span aria-hidden="true">×</span></button>
+              <button class="secondary" type="submit">搜索</button>
+            </div>
+          </form>
+        </search>
+        <p id="orders-message" class="feedback" role="status"></p>
+        <p id="orders-copy-message" class="feedback" role="status"></p>
+        <ul id="orders" class="orders"></ul>
+        <nav id="orders-pagination" aria-label="转写记录分页" hidden>
+          <p id="orders-page-summary" class="hint" role="status"></p>
+          <div class="page-controls">
+            <button id="orders-first" type="button" class="icon-button page-arrow page-start page-edge" aria-label="首页"></button>
+            <button id="orders-previous" type="button" class="icon-button page-arrow page-start" aria-label="上一页"></button>
+            <form id="orders-jump" action="/orders" method="get" aria-labelledby="orders-jump-label">
+              <label id="orders-jump-label" class="visually-hidden" for="orders-page">页码</label>
+              <input id="orders-page" name="page" type="number" min="1" step="1" enterkeyhint="go" required>
+              <button type="submit" class="icon-button page-submit" aria-label="跳转"><span aria-hidden="true">↵</span></button>
+            </form>
+            <button id="orders-next" type="button" class="icon-button page-arrow page-end" aria-label="下一页"></button>
+            <button id="orders-last" type="button" class="icon-button page-arrow page-end page-edge" aria-label="尾页"></button>
+          </div>
+        </nav>
+      </section>
+      <section class="card viewer" aria-labelledby="viewer-title">
+        <h2 id="viewer-title" tabindex="-1">录音详情</h2>
+        <span class="viewer-empty-mark" aria-hidden="true"></span>
+        <div id="order-reference" class="hint order-reference" hidden>
+          <span>订单号</span>
+          <button id="order-number" type="button" class="order-number" title="点击复制订单号"></button>
+          <span id="order-reference-copy-message" role="status"></span>
+        </div>
+        <p id="viewer-message" class="feedback" role="status">选择一条转写记录查看详情。</p>
+        <div id="viewer-actions" class="actions" hidden>
+          <button class="secondary" data-view="transcript">转写</button>
+          <button class="secondary" data-view="subtitles">字幕</button>
+          <button class="secondary" data-view="meeting_notes">会议纪要</button>
+          <button id="generate" class="primary" hidden>生成</button>
+          <button id="download" class="secondary" hidden>下载</button>
+          <button id="cancel" class="secondary" hidden>取消任务</button>
+        </div>
+        <details id="viewer-details" open hidden>
+          <summary><span class="viewer-expand">展开内容</span><span class="viewer-collapse">折叠内容</span></summary>
+          <div class="viewer-result-panel">
+            <div class="viewer-result-tools">
+              <p id="copy-message" class="feedback" role="status"></p>
+              <button id="copy-result" type="button" class="secondary" command="--copy-result" commandfor="viewer-content" aria-label="复制详情内容" title="复制详情内容">
+                <span class="copy-icon" aria-hidden="true"></span>
+              </button>
+            </div>
+            <pre id="viewer-content" tabindex="0"></pre>
+          </div>
+        </details>
+      </section>
+    </div>
+  </section>
+  <dialog id="cancel-dialog" class="card" aria-labelledby="cancel-title" aria-describedby="cancel-description">
+    <h2 id="cancel-title">取消转写任务？</h2>
+    <p id="cancel-description" class="quiet"></p>
+    <form method="dialog" class="dialog-actions">
+      <button type="submit" class="secondary" value="keep" autofocus>保留任务</button>
+      <button type="submit" class="primary" value="cancel">确认取消</button>
+    </form>
+  </dialog>
+  <dialog id="delete-record-dialog" class="card" aria-labelledby="delete-record-title" aria-describedby="delete-record-name delete-record-description">
+    <h2 id="delete-record-title">删除转写记录？</h2>
+    <p id="delete-record-name" class="order-name"></p>
+    <p id="delete-record-description" class="hint">删除后，订单和转写结果将从工作台隐藏。S3 文件可单独清理。</p>
+    <form method="dialog" class="dialog-actions">
+      <button type="submit" class="secondary" value="keep" autofocus>保留记录</button>
+      <button type="submit" class="danger" value="delete">确认删除</button>
+    </form>
+  </dialog>
+</main>
+</body>
+</html>

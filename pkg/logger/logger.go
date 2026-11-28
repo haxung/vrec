@@ -1,7 +1,7 @@
 package logger
 
 import (
-	"io"
+	"fmt"
 	"os"
 
 	"go.uber.org/zap"
@@ -11,55 +11,45 @@ import (
 	"vrec/internal/config"
 )
 
-func NewLogger(cfg *config.LoggerConfig) (*zap.Logger, error) {
-	encoderConfig := zap.NewProductionEncoderConfig()
-	encoderConfig.TimeKey = "ts"
-	encoderConfig.EncodeTime = zapcore.ISO8601TimeEncoder
-
-	var cores []zapcore.Core
-
-	// stderr output
-	cores = append(cores, zapcore.NewCore(
-		zapcore.NewJSONEncoder(encoderConfig),
-		zapcore.AddSync(os.Stderr),
-		zapcore.WarnLevel,
-	))
-
-	// file output with lumberjack rotation
-	if cfg.Path != "" {
-		lumberjackLogger := &lumberjack.Logger{
-			Filename:   cfg.Path,
-			MaxSize:    cfg.MaxSize, // MB
-			MaxBackups: cfg.MaxBackups,
-			MaxAge:     cfg.MaxAge, // days
-			Compress:   cfg.Compress,
-		}
-
-		level, _ := zapcore.ParseLevel(cfg.Level)
-		cores = append(cores, zapcore.NewCore(
-			zapcore.NewJSONEncoder(encoderConfig),
-			zapcore.AddSync(lumberjackLogger),
-			level,
-		))
-	}
-
-	core := zapcore.NewTee(cores...)
-	logger := zap.New(core)
-
-	return logger, nil
+func NewStartupLogger() *zap.Logger {
+	return zap.New(zapcore.NewCore(newEncoder("json"), zapcore.Lock(os.Stderr), zapcore.ErrorLevel))
 }
 
-func NewLoggerWithWriter(cfg *config.LoggerConfig, w io.Writer) (*zap.Logger, error) {
-	encoderConfig := zap.NewProductionEncoderConfig()
-	encoderConfig.TimeKey = "ts"
-	encoderConfig.EncodeTime = zapcore.ISO8601TimeEncoder
+func NewLogger(cfg *config.LoggerConfig) (*zap.Logger, error) {
+	level, err := zapcore.ParseLevel(cfg.Level)
+	if err != nil {
+		return nil, fmt.Errorf("logger.level: %w", err)
+	}
+	if cfg.Format != "" && cfg.Format != "json" && cfg.Format != "console" {
+		return nil, fmt.Errorf("unsupported logger.format %q", cfg.Format)
+	}
 
-	core := zapcore.NewCore(
-		zapcore.NewJSONEncoder(encoderConfig),
-		zapcore.AddSync(w),
-		zapcore.InfoLevel,
-	)
+	stderrLevel := level
+	if cfg.Path != "" {
+		stderrLevel = max(level, zapcore.WarnLevel)
+	}
+	stderr := zapcore.NewCore(newEncoder(cfg.Format), zapcore.Lock(os.Stderr), stderrLevel)
+	if cfg.Path == "" {
+		return zap.New(stderr), nil
+	}
 
-	logger := zap.New(core)
-	return logger, nil
+	file := &lumberjack.Logger{
+		Filename:   cfg.Path,
+		MaxSize:    cfg.MaxSize,
+		MaxBackups: cfg.MaxBackups,
+		MaxAge:     cfg.MaxAge,
+		Compress:   cfg.Compress,
+	}
+	rotating := zapcore.NewCore(newEncoder(cfg.Format), zapcore.AddSync(file), level)
+	return zap.New(zapcore.NewTee(stderr, rotating)), nil
+}
+
+func newEncoder(format string) zapcore.Encoder {
+	cfg := zap.NewProductionEncoderConfig()
+	cfg.TimeKey = "ts"
+	cfg.EncodeTime = zapcore.ISO8601TimeEncoder
+	if format == "console" {
+		return zapcore.NewConsoleEncoder(cfg)
+	}
+	return zapcore.NewJSONEncoder(cfg)
 }

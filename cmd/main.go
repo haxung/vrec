@@ -4,98 +4,105 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
-	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 
+	"vrec/internal/account"
 	"vrec/internal/config"
 	"vrec/internal/handler"
 	"vrec/internal/middleware"
 	"vrec/internal/repository"
 	"vrec/internal/service"
+	"vrec/internal/web"
 	"vrec/pkg/logger"
 )
 
 var (
-	path = "config.toml"
+	path   = "config.toml"
+	listen string
 )
 
 func parseCommand() {
 	flag.StringVar(&path, "path", path, "server config path")
+	flag.StringVar(&listen, "listen", "", "override HTTP listen address (host:port)")
 	flag.Parse()
 }
 
 func main() {
+	startupLog := logger.NewStartupLogger()
 	parseCommand()
 
-	// 加载配置
 	cfg, err := config.Load(path)
 	if err != nil {
-		log.Fatalf("failed to load config: %v", err)
+		startupLog.Fatal("failed to load config", zap.Error(err))
 	}
 
-	// 初始化日志
 	zapLog, err := logger.NewLogger(&cfg.Logger)
 	if err != nil {
-		log.Fatalf("failed to create logger: %v", err)
+		startupLog.Fatal("failed to create logger", zap.Error(err))
 	}
 	defer zapLog.Sync()
 
-	// 初始化数据库
 	db, err := repository.NewDB(&cfg.DB)
 	if err != nil {
 		zapLog.Fatal("failed to connect database", zap.Error(err))
 	}
 	defer db.Close()
 
-	// 初始化 Repository
-	userRepo := repository.NewUserRepository(db)
-	tokenRepo := repository.NewUserTokenRepository(db)
-	rechargeRepo := repository.NewUserRechargeRepository(db)
-	rechargeOrderRepo := repository.NewRechargeOrderRepository(db)
-	orderRepo := repository.NewOrderRepository(db)
-	resultRepo := repository.NewTranscriptionResultRepository(db)
-	summaryRepo := repository.NewMeetingSummaryRepository(db)
+	orderRepo := repository.NewOrderRepository(db, cfg.DB.ResultCompressionThresholdBytes)
+	resultRepo := repository.NewTranscriptionResultRepository(db, cfg.DB.ResultCompressionThresholdBytes)
+	summaryRepo := repository.NewMeetingSummaryRepository(db, cfg.DB.ResultCompressionThresholdBytes)
 
-	// 初始化 Service
-	userService := service.NewUserService(userRepo, tokenRepo, rechargeRepo, zapLog)
 	s3Service := service.NewS3Service(cfg, zapLog)
 	asrService := service.NewASRService(&cfg.ASR, zapLog)
 	llmService := service.NewLLMService(&cfg.LLM, zapLog)
-	audioService := service.NewAudioService(cfg, zapLog)
-	paymentService := service.NewPaymentService(zapLog)
-	rechargeService := service.NewRechargeService(rechargeOrderRepo, rechargeRepo, userRepo, paymentService, zapLog)
-	orderService := service.NewOrderService(cfg, orderRepo, resultRepo, userService, s3Service, asrService, zapLog)
-	resultService := service.NewTranscriptionResultService(resultRepo, zapLog)
-	subtitleService := service.NewSubtitleService(cfg, s3Service, resultRepo, zapLog)
-	meetingNoteService := service.NewMeetingNoteService(cfg, llmService, s3Service, summaryRepo, resultRepo, zapLog)
+	audioService := service.NewAudioService(zapLog)
+	orderService := service.NewOrderService(orderRepo, asrService, zapLog)
+	resultService := service.NewTranscriptionResultService(resultRepo)
+	subtitleService := service.NewSubtitleService(resultRepo, zapLog)
+	meetingNoteService := service.NewMeetingNoteService(llmService, summaryRepo, resultRepo, zapLog)
 
-	// 初始化 Middleware
-	authMiddleware := middleware.NewAuthMiddleware(userService, &cfg.Auth)
-	limiter := middleware.NewQPSLimiter(10, 20, userService, &cfg.Pricing)
-	sidMiddleware := middleware.NewSidMiddleware(cfg.Auth.SidSecret)
+	asrWorker := service.NewASRWorker(orderService, asrService, s3Service, zapLog)
+	workerContext, stopWorker := context.WithCancel(context.Background())
+	defer stopWorker()
+	var workers sync.WaitGroup
+	workers.Go(func() { asrWorker.Start(workerContext) })
+	workers.Go(func() {
+		orderService.RunArtifactWorker(workerContext, repository.ArtifactSubtitles, func(ctx context.Context, orderNo uuid.UUID) error {
+			_, err := subtitleService.GenerateSubtitle(ctx, orderNo)
+			return err
+		})
+	})
+	workers.Go(func() {
+		orderService.RunArtifactWorker(workerContext, repository.ArtifactMeetingNotes, func(ctx context.Context, orderNo uuid.UUID) error {
+			_, err := meetingNoteService.GenerateMeetingNote(ctx, orderNo)
+			return err
+		})
+	})
+	workerDone := make(chan struct{})
+	go func() {
+		workers.Wait()
+		close(workerDone)
+	}()
 
-	// 初始化 Handler
-	userHandler := handler.NewUserHandler(userService, authMiddleware)
-	orderHandler := handler.NewOrderHandler(orderService, rechargeService, resultService, audioService, s3Service, asrService, subtitleService, meetingNoteService)
-	paymentCallbackHandler := handler.NewPaymentCallbackHandler(rechargeService)
-	rechargeHandler := handler.NewRechargeHandler(rechargeService)
+	orderHandler := handler.NewOrderHandler(orderService, resultService, audioService, s3Service, subtitleService, meetingNoteService, zapLog)
 
-	// 启动 ASR 轮询 worker
-	asrWorker := service.NewASRWorker(orderService, asrService, s3Service, cfg, zapLog)
-	go asrWorker.Start()
+	webRoutes := web.New(account.NewStore(db), orderRepo, zapLog, cfg.Server.SecureCookie)
+	webRoutes.UploadOrigin = cfg.S3.UploadEndpoint
+	router := setupRouter(zapLog, orderHandler, webRoutes)
 
-	// 启动服务器
-	router := setupRouter(zapLog, userHandler, orderHandler, paymentCallbackHandler, rechargeHandler, authMiddleware, limiter, sidMiddleware)
-
-	addr := fmt.Sprintf(":%s", cfg.Server.Port)
+	addr := listen
+	if addr == "" {
+		addr = fmt.Sprintf(":%s", cfg.Server.Port)
+	}
 	srv := &http.Server{Addr: addr, Handler: router}
 
 	go func() {
@@ -105,10 +112,10 @@ func main() {
 		}
 	}()
 
-	// 等待信号
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	<-stop
+	stopWorker()
 
 	zapLog.Info("server shutting down...")
 
@@ -119,68 +126,51 @@ func main() {
 		zapLog.Fatal("server shutdown failed", zap.Error(err))
 	}
 
+	select {
+	case <-workerDone:
+	case <-ctx.Done():
+	}
 	zapLog.Info("server stopped")
 }
 
 func setupRouter(
 	zapLog *zap.Logger,
-	userHandler *handler.UserHandler,
 	orderHandler *handler.OrderHandler,
-	paymentCallbackHandler *handler.PaymentCallbackHandler,
-	rechargeHandler *handler.RechargeHandler,
-	authMiddleware *middleware.AuthMiddleware,
-	limiter *middleware.QPSLimiter,
-	sidMiddleware *middleware.SidMiddleware,
+	webRoutes *web.Routes,
 ) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
-	router.Use(gin.Recovery())
-	router.Use(cors.New(cors.Config{
-		AllowOrigins:     []string{"*"},
-		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
-		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization", "X-Sid"},
-		ExposeHeaders:    []string{"Content-Length", "X-Sid"},
-		AllowCredentials: true,
-		MaxAge:           12 * time.Hour,
-	}))
-	router.Use(sidMiddleware.SidMiddleware())
 	router.Use(middleware.LoggerMiddleware(zapLog))
+	router.Use(gin.Recovery())
+	origin := http.NewCrossOriginProtection()
+	router.Use(func(c *gin.Context) {
+		if origin.Check(c.Request) != nil {
+			c.AbortWithStatus(http.StatusForbidden)
+			return
+		}
+		c.Next()
+	})
 
 	router.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
 
-	router.POST("/register", userHandler.Register)
-	router.POST("/login", userHandler.Login)
-
-	auth := router.Group("")
-	auth.Use(authMiddleware.AuthMiddleware())
-	auth.Use(middleware.QPSLimitMiddleware(limiter))
-	{
-		auth.POST("/logout", userHandler.Logout)
-		auth.GET("/tokens", userHandler.ListTokens)
-		auth.DELETE("/tokens/:token_id", userHandler.DeleteToken)
-		auth.POST("/recharge", rechargeHandler.CreateRecharge)
-		auth.GET("/recharge/:recharge_no", rechargeHandler.GetRecharge)
-		auth.GET("/recharges", rechargeHandler.ListRechargeOrders)
-		auth.POST("/orders", orderHandler.CreateOrder)
-		auth.POST("/orders/stream", orderHandler.CreateOrderStream)
-		auth.GET("/orders/:order_no", orderHandler.GetOrder)
-		auth.GET("/orders", orderHandler.ListOrders)
-		auth.DELETE("/orders/:order_no", orderHandler.CancelOrder)
-		auth.GET("/results/:order_no", orderHandler.GetResult)
-		auth.POST("/subtitles/:order_no", orderHandler.GenerateSubtitle)
-		auth.GET("/subtitles/:order_no", orderHandler.GetSubtitle)
-		auth.POST("/meeting_notes/:order_no", orderHandler.GenerateMeetingNote)
-		auth.GET("/meeting_notes/:order_no", orderHandler.GetMeetingNote)
-		auth.GET("/orders/insufficient", orderHandler.ListInsufficientOrders)
-		auth.POST("/orders/retry", orderHandler.RetryInsufficientOrder)
-		auth.GET("/orders/:order_no/cost", orderHandler.GetOrderCost)
-		auth.GET("/bills", orderHandler.GetBills)
-	}
-
-	router.POST("/callback/alipay", paymentCallbackHandler.AlipayCallback)
-	router.POST("/callback/wechat", paymentCallbackHandler.WechatCallback)
+	webRoutes.Register(router)
+	private := router.Group("/", webRoutes.RequireSession)
+	webRoutes.RegisterPrivate(private)
+	private.POST("/orders", orderHandler.CreateOrder)
+	private.POST("/orders/stream", orderHandler.CreateOrderStream)
+	private.POST("/uploads", orderHandler.BeginDirectUpload)
+	private.POST("/uploads/:upload_id/complete", orderHandler.CompleteDirectUpload)
+	private.GET("/orders/:order_no", webRoutes.RequireOrder, orderHandler.GetOrder)
+	private.GET("/orders", orderHandler.ListOrders)
+	private.DELETE("/orders/:order_no", webRoutes.RequireOrder, orderHandler.CancelOrder)
+	private.DELETE("/orders/:order_no/record", webRoutes.RequireOrder, orderHandler.DeleteRecord)
+	private.GET("/results/:order_no", webRoutes.RequireOrder, orderHandler.GetResult)
+	private.POST("/subtitles/:order_no", webRoutes.RequireOrder, orderHandler.GenerateSubtitle)
+	private.GET("/subtitles/:order_no", webRoutes.RequireOrder, orderHandler.GetSubtitle)
+	private.POST("/meeting_notes/:order_no", webRoutes.RequireOrder, orderHandler.GenerateMeetingNote)
+	private.GET("/meeting_notes/:order_no", webRoutes.RequireOrder, orderHandler.GetMeetingNote)
 
 	return router
 }

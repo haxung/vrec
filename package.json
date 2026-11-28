@@ -1,0 +1,7 @@
+{
+  "name": "vrec",
+  "private": true,
+  "scripts": {
+    "start": "bash scripts/restart.sh"
+  }
+}

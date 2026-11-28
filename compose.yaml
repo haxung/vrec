@@ -1,0 +1,21 @@
+services:
+  vrec:
+    image: vrec:debian13
+    pull_policy: never
+    network_mode: host
+    command: ["-path", "/config/config.toml", "-listen", "${VREC_BIND:-127.0.0.1}:${VREC_PORT:-18081}"]
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: "${VREC_CONFIG:-./config.toml}"
+        target: /config/config.toml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: volume
+        source: data
+        target: /data
+
+volumes:
+  data:
+    name: "${VREC_DATA_VOLUME:-vrec-data}"
